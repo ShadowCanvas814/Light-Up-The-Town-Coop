@@ -3722,6 +3722,12 @@ pub fn on_engine_tick(_engine: *mut c_void, delta_seconds: f32, _b_idle_mode: bo
     st.bootstrap_retry_cooldown_secs = (st.bootstrap_retry_cooldown_secs - dt).max(0.0);
     st.handle_transport_events(Some(g));
 
+    // 2b. Sync injected main-menu button fade & visibility every tick, outside the 0.35s scan
+    //     throttle and loading-screen mutation gate so StartOutro fades stay frame-locked.
+    if st.main_menu.has_injected_buttons() {
+        unsafe { st.main_menu.sync_injected_buttons(g) };
+    }
+
     // 3. Periodic menu detection & native button injection (every 0.35s, gated off during load screens).
     let mut injected_pause_mp = false;
     st.scan_cooldown_secs -= dt;

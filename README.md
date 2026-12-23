@@ -201,9 +201,9 @@ If your group wants to jump straight into a creative decorating hangout without 
 | **Time of Day** | **`AUTO`**, **`DAY`**, **`EVENING`**, **`NIGHT`**, **`SNOWY`** | Swaps the town's native sky and lighting sublevels for everyone without losing placed decorations, carries across neighborhood travel (and applies for late-joiners), and returns to default lighting (`Auto`) when leaving co-op. |
 
 <p align="center">
-  <img src="docs/media/showcase_starlight_flight.webp" alt="Three players flying around Bellflower Elementary School at night with Gold, Silver, and RGB star trails and mid-air light throws" width="960">
+  <img src="docs/media/showcase_starlight_flight.webp" alt="Three players hovering and gliding past Bellflower Elementary School at night with Gold, Silver, and RGB star trails and glowing light strings" width="960">
   <br>
-  <sub><em>Starlight Flight over Bellflower Elementary School at night: three players gliding with Gold, Silver, and RGB star trails while tossing lights and ornaments mid-air.</em></sub>
+  <sub><em>Starlight Flight over Bellflower Elementary School at night: one player hovers in place while two friends curve across the aurora sky with Gold, Silver, and RGB star trails and pull glowing light strings below them.</em></sub>
 </p>
 
 <p align="center">

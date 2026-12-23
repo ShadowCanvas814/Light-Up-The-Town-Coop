@@ -38,6 +38,7 @@ pub struct MainMenuModalSnapshot {
 struct InjectedMainButton {
     btn: FWeakObjectPtr,
     ref_btn: FWeakObjectPtr,
+    menu: FWeakObjectPtr,
     style_cache: ButtonStyleCache,
 }
 
@@ -264,8 +265,83 @@ pub fn compute_main_menu_vertical_layout(
     }
 }
 
+/// Returns the minimum valid finite opacity across sampled main-menu widgets, clamped to `0.0..=1.0`.
+pub fn effective_main_menu_opacity(opacities: &[Option<f32>]) -> Option<f32> {
+    opacities
+        .iter()
+        .filter_map(|&op| op)
+        .filter(|op| op.is_finite())
+        .map(|op| op.clamp(0.0, 1.0))
+        .reduce(f32::min)
+}
+
+/// Computes Slate visibility for an injected `"multiplayer"` button from `ref_btn` visibility,
+/// the effective faded opacity, and `W_MainMenu_C::CanWake`.
+pub fn effective_main_menu_visibility(
+    ref_vis: Option<u8>,
+    opacity: f32,
+    can_wake: bool,
+) -> u8 {
+    if !opacity.is_finite() || opacity <= 0.01 {
+        return slate_visibility::COLLAPSED;
+    }
+    if matches!(
+        ref_vis,
+        Some(slate_visibility::COLLAPSED | slate_visibility::HIDDEN)
+    ) {
+        return ref_vis.unwrap_or(slate_visibility::COLLAPSED);
+    }
+    if !can_wake || opacity < 0.95 {
+        return slate_visibility::HIT_TEST_INVISIBLE;
+    }
+    slate_visibility::VISIBLE
+}
+
 impl MainMenuUiState {
-    /// Mirror `button_new` opacity & visibility onto all injected `"multiplayer"` buttons.
+    pub fn has_injected_buttons(&self) -> bool {
+        !self.injected_buttons.is_empty()
+    }
+
+    /// Mirror live `W_MainMenu_C` fade opacity, visibility, and `CanWake` hit-test lock onto
+    /// every injected `"multiplayer"` button.
+    unsafe fn sync_single_button(
+        g: &EngineGlobals,
+        btn: *mut UObject,
+        ref_btn: Option<*mut UObject>,
+        menu: Option<*mut UObject>,
+    ) {
+        let ref_live = ref_btn.filter(|&w| !w.is_null() && !(*w).is_being_destroyed());
+        let menu_live = menu.filter(|&w| !w.is_null() && !(*w).is_being_destroyed());
+        let opt_live = menu_live
+            .and_then(|m| ue_ui::read_obj_prop(g, m, "button_options"))
+            .filter(|&w| !w.is_null() && !(*w).is_being_destroyed());
+        let logo_live = menu_live
+            .and_then(|m| ue_ui::read_obj_prop(g, m, "Logo"))
+            .filter(|&w| !w.is_null() && !(*w).is_being_destroyed());
+
+        let opacities = [
+            ref_live.and_then(|w| ue_ui::get_widget_render_opacity(g, w)),
+            menu_live.and_then(|w| ue_ui::get_widget_render_opacity(g, w)),
+            opt_live.and_then(|w| ue_ui::get_widget_render_opacity(g, w)),
+            logo_live.and_then(|w| ue_ui::get_widget_render_opacity(g, w)),
+        ];
+        let eff_opacity = effective_main_menu_opacity(&opacities);
+        let ref_vis = ref_live.and_then(|w| ue_ui::get_widget_visibility(g, w));
+        let can_wake = menu_live
+            .and_then(|m| ue_ui::read_bool_prop(g, m, "CanWake"))
+            .unwrap_or(true);
+
+        if let Some(op) = eff_opacity {
+            ue_ui::set_widget_render_opacity(g, btn, op);
+            let vis = effective_main_menu_visibility(ref_vis, op, can_wake);
+            ue_ui::set_widget_visibility(g, btn, vis);
+        } else if ref_vis.is_some() || !can_wake {
+            let vis = effective_main_menu_visibility(ref_vis, 1.0, can_wake);
+            ue_ui::set_widget_visibility(g, btn, vis);
+        }
+    }
+
+    /// Mirror `W_MainMenu_C` opacity, visibility, and `CanWake` state onto all injected `"multiplayer"` buttons.
     pub unsafe fn sync_injected_buttons(&mut self, g: &EngineGlobals) {
         self.injected_buttons.retain_mut(|entry| {
             let Some(btn) = ue_ui::resolve_weak(g, entry.btn) else {
@@ -273,6 +349,17 @@ impl MainMenuUiState {
                 return false;
             };
             if (*btn).is_being_destroyed() {
+                entry.style_cache.reset();
+                return false;
+            }
+            let ref_live = ue_ui::resolve_weak(g, entry.ref_btn)
+                .filter(|&w| !(*w).is_being_destroyed());
+            let menu_live = ue_ui::resolve_weak(g, entry.menu)
+                .filter(|&w| !(*w).is_being_destroyed());
+            let menu_lost = !entry.menu.is_explicitly_null() && menu_live.is_none();
+            if menu_lost || (ref_live.is_none() && menu_live.is_none()) {
+                ue_ui::set_widget_render_opacity(g, btn, 0.0);
+                ue_ui::set_widget_visibility(g, btn, slate_visibility::COLLAPSED);
                 entry.style_cache.reset();
                 return false;
             }
@@ -288,14 +375,7 @@ impl MainMenuUiState {
                 let _ = ue_ui::set_button_label(g, btn, "multiplayer", Some(COLOR_TEXT_ESPRESSO));
                 ue_ui::set_button_colors(g, btn, base, shadow);
             }
-            if let Some(ref_b) = ue_ui::resolve_weak(g, entry.ref_btn) {
-                if let Some(op) = ue_ui::get_widget_render_opacity(g, ref_b) {
-                    ue_ui::set_widget_render_opacity(g, btn, op);
-                }
-                if let Some(vis) = ue_ui::get_widget_visibility(g, ref_b) {
-                    ue_ui::set_widget_visibility(g, btn, vis);
-                }
-            }
+            Self::sync_single_button(g, btn, ref_live, menu_live);
             true
         });
     }
@@ -441,12 +521,7 @@ impl MainMenuUiState {
                 let shadow = darken_linear(base, 0.56);
                 let _ = ue_ui::set_button_label(g, new_btn, "multiplayer", Some(COLOR_TEXT_ESPRESSO));
                 ue_ui::set_button_colors(g, new_btn, base, shadow);
-                if let Some(op) = ue_ui::get_widget_render_opacity(g, ref_btn) {
-                    ue_ui::set_widget_render_opacity(g, new_btn, op);
-                }
-                if let Some(vis) = ue_ui::get_widget_visibility(g, ref_btn) {
-                    ue_ui::set_widget_visibility(g, new_btn, vis);
-                }
+                Self::sync_single_button(g, new_btn, Some(ref_btn), Some(menu));
                 let btn_weak = ue_ui::make_weak(g, new_btn);
                 let ref_weak = ue_ui::make_weak(g, ref_btn);
                 registry.register(btn_weak, CoopWidgetRole::MainMenuMultiplayerButton);
@@ -454,6 +529,7 @@ impl MainMenuUiState {
                 self.injected_buttons.push(InjectedMainButton {
                     btn: btn_weak,
                     ref_btn: ref_weak,
+                    menu: menu_weak,
                     style_cache: ButtonStyleCache::recorded(
                         new_btn as usize,
                         "multiplayer",
@@ -2100,6 +2176,84 @@ mod tests {
         let expected_step4 = BTN_H * 1.15;
         assert!((v4.step_y - expected_step4).abs() < 1e-6);
         assert!((v4.logo_y.unwrap() - (LOGO_PRE_POS_Y - expected_step4 * 0.30)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn main_menu_effective_opacity_takes_min_finite_clamped() {
+        assert_eq!(effective_main_menu_opacity(&[]), None);
+        assert_eq!(
+            effective_main_menu_opacity(&[None, Some(f32::NAN), Some(f32::INFINITY)]),
+            None
+        );
+        assert_eq!(
+            effective_main_menu_opacity(&[Some(1.0), Some(0.6), Some(0.8), Some(1.0)]),
+            Some(0.6)
+        );
+        assert_eq!(
+            effective_main_menu_opacity(&[Some(f32::NAN), Some(-0.25), Some(0.4)]),
+            Some(0.0)
+        );
+        assert_eq!(
+            effective_main_menu_opacity(&[Some(1.5), Some(2.0)]),
+            Some(1.0)
+        );
+    }
+
+    #[test]
+    fn main_menu_fade_curve_and_can_wake_hit_test_lock() {
+        let curve = [
+            (1.0_f32, slate_visibility::VISIBLE),
+            (0.6, slate_visibility::HIT_TEST_INVISIBLE),
+            (0.2, slate_visibility::HIT_TEST_INVISIBLE),
+            (0.0, slate_visibility::COLLAPSED),
+        ];
+        for (op, expected_vis) in curve {
+            assert_eq!(
+                effective_main_menu_visibility(Some(slate_visibility::VISIBLE), op, true),
+                expected_vis,
+                "opacity={op}"
+            );
+        }
+
+        // CanWake == false locks hit-testing even at full opacity, and still collapses at <= 0.01.
+        assert_eq!(
+            effective_main_menu_visibility(Some(slate_visibility::VISIBLE), 1.0, false),
+            slate_visibility::HIT_TEST_INVISIBLE
+        );
+        assert_eq!(
+            effective_main_menu_visibility(Some(slate_visibility::VISIBLE), 0.95, true),
+            slate_visibility::VISIBLE
+        );
+        assert_eq!(
+            effective_main_menu_visibility(Some(slate_visibility::VISIBLE), 0.949, true),
+            slate_visibility::HIT_TEST_INVISIBLE
+        );
+        assert_eq!(
+            effective_main_menu_visibility(Some(slate_visibility::VISIBLE), 0.011, true),
+            slate_visibility::HIT_TEST_INVISIBLE
+        );
+        assert_eq!(
+            effective_main_menu_visibility(Some(slate_visibility::VISIBLE), 0.01, true),
+            slate_visibility::COLLAPSED
+        );
+        assert_eq!(
+            effective_main_menu_visibility(Some(slate_visibility::VISIBLE), 0.01, false),
+            slate_visibility::COLLAPSED
+        );
+        assert_eq!(
+            effective_main_menu_visibility(Some(slate_visibility::VISIBLE), f32::NAN, true),
+            slate_visibility::COLLAPSED
+        );
+
+        // Mirrors hidden/collapsed ref_btn visibility even at full opacity.
+        assert_eq!(
+            effective_main_menu_visibility(Some(slate_visibility::HIDDEN), 1.0, true),
+            slate_visibility::HIDDEN
+        );
+        assert_eq!(
+            effective_main_menu_visibility(Some(slate_visibility::COLLAPSED), 1.0, true),
+            slate_visibility::COLLAPSED
+        );
     }
 
     #[test]
