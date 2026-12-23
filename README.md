@@ -417,7 +417,15 @@ powershell -ExecutionPolicy Bypass -File scripts/deploy_dev.ps1
 
 LUTT-Coop is an unofficial, fan-made community mod and is not affiliated with or endorsed by **Meadow Studios**. Huge thanks to **Meadow Studios** for creating *Light Up The Town*. Please support the game on Steam!
 
-A big thank you as well to **ShadowCanvas815** and **Ctr1_sOftw4re** for all the passion they put into *Light Up The Town* multiplayer modding, for sparking the idea to add flying, and for helping highlight several polish details along the way (held light sizing, off-hand bulbs, mid-air throws, and the main menu fade-out). Wishing them all the best on their upcoming mods!
+> [!NOTE]
+> ### Community Shout-Out: BadSignal Software
+>
+> A huge thank you to [**ShadowCanvas815**](https://github.com/ShadowCanvas814) and [**Ctr1_sOftw4re**](https://github.com/Ctr1s0ftw4re) ([**BadSignal Software**](https://github.com/BadSignal-Software)) for all the heart and work they put into *Light Up The Town* modding! Their [**Lutt-Net**](https://github.com/BadSignal-Software/Light-Up-The-Town-Multiplayer-Mod) project sparked the idea to add flying here and helped highlight several polish details along the way (held light sizing, off-hand bulbs, mid-air throws, and the main menu fade-out). Be sure to check out their work and keep an eye out for their upcoming mods:
+>
+> [![BadSignal Software](https://img.shields.io/badge/GitHub-BadSignal%20Software-181717?style=flat-square&logo=github)](https://github.com/BadSignal-Software)
+> [![Lutt-Net](https://img.shields.io/badge/Project-Lutt--Net-6f42c1?style=flat-square&logo=github)](https://github.com/BadSignal-Software/Light-Up-The-Town-Multiplayer-Mod)
+> [![Mod Manager](https://img.shields.io/badge/Tool-Mod%20Manager-2ea44f?style=flat-square&logo=github)](https://github.com/BadSignal-Software/Light-Up-The-Town-Mod-Manager)
+> [![Save Manager](https://img.shields.io/badge/Tool-Save%20Manager-0969da?style=flat-square&logo=github)](https://github.com/BadSignal-Software/Light-Up-The-Town-Save-Manager)
 
 ## License
 
