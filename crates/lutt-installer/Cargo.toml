@@ -1,6 +1,6 @@
 [package]
 name = "lutt-installer"
-version = "1.0.1"
+version = "1.1.0"
 edition = "2021"
 description = "Standalone Win32 GUI + CLI 1-click installer for LUTT-Coop"
 

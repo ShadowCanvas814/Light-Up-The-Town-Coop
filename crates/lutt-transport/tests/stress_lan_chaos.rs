@@ -259,6 +259,7 @@ fn eight_peer_heavy_loss_reorder_dup_and_chunked_broadcast_chaos() {
                     vel: [0; 3],
                     flags: 0,
                     aim_pitch_i8: 0,
+                    flight_sparkle: 0,
                 }),
             );
         }

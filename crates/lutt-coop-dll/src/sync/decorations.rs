@@ -158,6 +158,8 @@ pub const THROW_FLIGHT_MAX_DIST_CM: f32 = 3500.0;
 pub const MAX_LIVE_REMOTE_CABLES: usize = 12;
 /// Upper bound on concurrent active throw-flight animations (oldest evicted & snapped to settled curve).
 pub const MAX_ACTIVE_THROW_FLIGHTS: usize = MAX_LIVE_REMOTE_CABLES;
+/// Upper bound on concurrent active remote prop/ornament parabolic throw-flight animations.
+pub const MAX_ACTIVE_PROP_FLIGHTS: usize = 16;
 const THROW_FLIGHT_PHASE1_SPLIT: f32 = 0.52;
 const THROW_FLIGHT_MIN_UE_PUSH_INTERVAL_SECS: f64 = 0.004;
 
@@ -1760,6 +1762,18 @@ struct ActiveThrowFlight {
     cable_weak: FWeakObjectPtr,
 }
 
+#[derive(Debug, Clone)]
+struct ActivePropThrowFlight {
+    zone_epoch: u64,
+    location_id: String,
+    guid: Guid,
+    author_peer: PeerId,
+    start_pos: [f32; 3],
+    target_pos: [f32; 3],
+    elapsed_secs: f64,
+    duration_secs: f32,
+}
+
 struct PendingPropFinalize {
     zone_epoch: u64,
     location_id: String,
@@ -1942,6 +1956,9 @@ pub struct DecorationSyncManager {
 
     /// Active visual-only remote parabolic throw-flight animations (bounded to `MAX_ACTIVE_THROW_FLIGHTS`).
     active_throw_flights: BTreeMap<Guid, ActiveThrowFlight>,
+    /// Active visual-only remote parabolic throw-flight animations for props & ornaments
+    /// (bounded to `MAX_ACTIVE_PROP_FLIGHTS`).
+    active_prop_flights: BTreeMap<Guid, ActivePropThrowFlight>,
 
     /// Local live held-tether tracking (between LMB #1 anchor and LMB #2 release/cancel).
     local_held_tether: Option<LocalHeldTetherState>,
@@ -2011,6 +2028,7 @@ impl DecorationSyncManager {
         if !in_session {
             // Full campaign reset so state from an earlier session never carries into the next.
             self.settle_and_clear_all_throw_flights(g, false);
+            self.settle_and_clear_all_prop_flights(g);
             self.destroy_all_remote_tethers(g);
             self.recently_cleared_tethers.clear();
             self.local_held_tether = None;
@@ -2029,6 +2047,7 @@ impl DecorationSyncManager {
             self.pending_curve_refines.clear();
             self.pending_swing_settles.clear();
             self.active_throw_flights.clear();
+            self.active_prop_flights.clear();
             self.pending_prop_finalizes.clear();
             self.pending_local_actor_reads.clear();
             self.pending_ue_ops.clear();
@@ -2097,6 +2116,7 @@ impl DecorationSyncManager {
         self.pending_curve_refines.clear();
         self.pending_swing_settles.clear();
         self.active_throw_flights.clear();
+        self.active_prop_flights.clear();
         self.echo_suppression.clear();
         self.recently_deleted_guids.clear();
         self.local_undo_stack.clear();
@@ -2128,6 +2148,17 @@ impl DecorationSyncManager {
                 self.finish_and_sleep_throw_flight(g, guid, flight, true);
             }
         }
+        let peer_prop_flight_guids: Vec<Guid> = self
+            .active_prop_flights
+            .iter()
+            .filter(|(_, f)| f.author_peer == peer_id)
+            .map(|(&guid, _)| guid)
+            .collect();
+        for guid in peer_prop_flight_guids {
+            if let Some(flight) = self.active_prop_flights.remove(&guid) {
+                self.finish_prop_flight(g, guid, flight);
+            }
+        }
         // If the Host drops mid-snapshot transfer, discard partial inbound buffers right away.
         if !self.is_host && peer_id == HOST_PEER_ID {
             self.incoming_snapshots.clear();
@@ -2143,6 +2174,7 @@ impl DecorationSyncManager {
         self.destroy_all_remote_tethers(g);
         self.recently_cleared_tethers.clear();
         self.settle_and_clear_all_throw_flights(g, true);
+        self.settle_and_clear_all_prop_flights(g);
     }
 
     /// Seeds `zones[location_id]` from the active co-op campaign's `Save_Level_C` GVAS file on disk
@@ -2197,6 +2229,10 @@ impl DecorationSyncManager {
 
     pub fn active_throw_flights_len(&self) -> usize {
         self.active_throw_flights.len()
+    }
+
+    pub fn active_prop_flights_len(&self) -> usize {
+        self.active_prop_flights.len()
     }
 
     pub fn active_throw_flight_stage(&self, guid: Guid) -> Option<ThrowFlightStage> {
@@ -2293,6 +2329,8 @@ impl DecorationSyncManager {
         self.pending_swing_settles
             .retain(|p| !(p.location_id == zone && guids.contains(&p.guid)));
         self.active_throw_flights
+            .retain(|guid, f| !(f.location_id == zone && guids.contains(guid)));
+        self.active_prop_flights
             .retain(|guid, f| !(f.location_id == zone && guids.contains(guid)));
         self.pending_prop_finalizes
             .retain(|p| !(p.location_id == zone && guids.contains(&p.record.guid)));
@@ -2524,7 +2562,7 @@ impl DecorationSyncManager {
         local_pawn_pos: Option<[f32; 3]>,
         is_throw: bool,
     ) -> bool {
-        if self.is_echo_suppressed(rec.guid) {
+        if self.is_echo_suppressed(rec.guid) || self.active_prop_flights.contains_key(&rec.guid) {
             self.echo_suppressed = self.echo_suppressed.saturating_add(1);
             return false;
         }
@@ -2654,7 +2692,9 @@ impl DecorationSyncManager {
                     return false;
                 }
                 let known_guid = unsafe { read_actor_dec_guid(g, uobj) };
-                if known_guid.is_some_and(|kg| self.is_recently_deleted(kg)) {
+                if known_guid.is_some_and(|kg| {
+                    self.is_recently_deleted(kg) || self.active_prop_flights.contains_key(&kg)
+                }) {
                     return false;
                 }
                 let zone = self.local_zone.clone();
@@ -3310,6 +3350,9 @@ impl DecorationSyncManager {
         if !self.active_throw_flights.is_empty() && !physics_paused && dt > 0.0 {
             self.tick_active_throw_flights(g, dt, &mut peer_hand_lookup);
         }
+        if !self.active_prop_flights.is_empty() && !physics_paused && dt > 0.0 {
+            self.tick_active_prop_flights(g, dt);
+        }
 
         // Bounded per-tick drain of remote UE5 decoration spawns/destroys/edits (Scenario 7 pacing).
         if !self.pending_ue_ops.is_empty() {
@@ -3512,7 +3555,10 @@ impl DecorationSyncManager {
                 for rd in ready_reads {
                     if rd.zone_epoch != self.zone_epoch
                         || (!self.local_zone.is_empty() && rd.location_id != self.local_zone)
-                        || rd.known_guid.is_some_and(|kg| self.is_recently_deleted(kg))
+                        || rd.known_guid.is_some_and(|kg| {
+                            self.is_recently_deleted(kg)
+                                || self.active_prop_flights.contains_key(&kg)
+                        })
                     {
                         continue;
                     }
@@ -3538,6 +3584,7 @@ impl DecorationSyncManager {
                             // callbacks NEVER commit a flying prop before impact + scale settlement.
                             if !already_committed || pending_settle {
                                 if !self.is_echo_suppressed(rec.guid)
+                                    && !self.active_prop_flights.contains_key(&rec.guid)
                                     && !self.is_recently_deleted(rec.guid)
                                 {
                                     self.actor_weaks.insert(rec.guid, rd.actor_weak);
@@ -3585,6 +3632,7 @@ impl DecorationSyncManager {
                 || (!self.local_zone.is_empty() && pf.location_id != self.local_zone)
                 || self.is_recently_deleted(pf.record.guid)
                 || self.is_echo_suppressed(pf.record.guid)
+                || self.active_prop_flights.contains_key(&pf.record.guid)
             {
                 continue;
             }
@@ -4123,7 +4171,7 @@ impl DecorationSyncManager {
         if rec.guid.is_zero() {
             return self.requeue_local_actor_read(rd);
         }
-        if self.is_echo_suppressed(rec.guid) {
+        if self.is_echo_suppressed(rec.guid) || self.active_prop_flights.contains_key(&rec.guid) {
             return LocalActorReadOutcome::Dropped;
         }
         if self.is_recently_deleted(rec.guid) {
@@ -5216,6 +5264,112 @@ impl DecorationSyncManager {
         self.active_throw_flights = kept;
     }
 
+    fn finish_prop_flight(
+        &mut self,
+        g: Option<&EngineGlobals>,
+        guid: Guid,
+        flight: ActivePropThrowFlight,
+    ) {
+        if let Some(g_ref) = g {
+            if let Some(actor) = self.resolve_actor_for_guid(g_ref, guid) {
+                unsafe {
+                    ue_set_actor_world_location(g_ref, actor, flight.target_pos);
+                }
+                self.mark_echo_suppression(guid);
+            }
+        } else {
+            self.mark_echo_suppression(guid);
+        }
+    }
+
+    fn settle_and_clear_all_prop_flights(&mut self, g: Option<&EngineGlobals>) {
+        let flights = std::mem::take(&mut self.active_prop_flights);
+        for (guid, flight) in flights {
+            self.finish_prop_flight(g, guid, flight);
+        }
+    }
+
+    /// Registers a bounded visual-only remote prop/ornament throw flight, enforcing `MAX_ACTIVE_PROP_FLIGHTS`.
+    fn register_active_prop_flight(
+        &mut self,
+        g: Option<&EngineGlobals>,
+        flight: ActivePropThrowFlight,
+    ) {
+        if !self.active_prop_flights.contains_key(&flight.guid) {
+            while self.active_prop_flights.len() >= MAX_ACTIVE_PROP_FLIGHTS {
+                let evict_guid = self
+                    .active_prop_flights
+                    .iter()
+                    .max_by(|(ga, fa), (gb, fb)| {
+                        fa.elapsed_secs
+                            .total_cmp(&fb.elapsed_secs)
+                            .then_with(|| gb.cmp(ga))
+                    })
+                    .map(|(&g_id, _)| g_id);
+                let Some(eg) = evict_guid else {
+                    break;
+                };
+                if let Some(evicted) = self.active_prop_flights.remove(&eg) {
+                    self.finish_prop_flight(g, eg, evicted);
+                }
+            }
+        }
+        self.active_prop_flights.insert(flight.guid, flight);
+    }
+
+    /// Advances active remote prop/ornament ballistic throw flights and snaps exact `target_pos` on completion.
+    fn tick_active_prop_flights(&mut self, g: Option<&EngineGlobals>, dt: f32) {
+        if self.active_prop_flights.is_empty() || dt <= 0.0 {
+            return;
+        }
+        if !self.in_session {
+            self.settle_and_clear_all_prop_flights(g);
+            return;
+        }
+        let cur_epoch = self.zone_epoch;
+        let dt_f64 = dt as f64;
+        let flights = std::mem::take(&mut self.active_prop_flights);
+        let mut kept = BTreeMap::new();
+
+        for (guid, mut flight) in flights {
+            if flight.zone_epoch != cur_epoch
+                || (!self.local_zone.is_empty() && flight.location_id != self.local_zone)
+            {
+                continue;
+            }
+            if self
+                .zones
+                .get(&flight.location_id)
+                .and_then(|dag| dag.get(&guid))
+                .is_none()
+            {
+                continue;
+            }
+            flight.elapsed_secs += dt_f64;
+            let dur = flight.duration_secs.max(THROW1_FLIGHT_MIN_SECS) as f64;
+            if flight.elapsed_secs < dur - 1e-6 {
+                let arc_pos = eval_vanilla_ballistic_arc(
+                    flight.start_pos,
+                    flight.target_pos,
+                    dur as f32,
+                    flight.elapsed_secs as f32,
+                );
+                if let Some(g_ref) = g {
+                    if let Some(actor) = self.resolve_actor_for_guid(g_ref, guid) {
+                        unsafe {
+                            ue_set_actor_world_location(g_ref, actor, arc_pos);
+                        }
+                    }
+                }
+                kept.insert(guid, flight);
+            } else {
+                self.finish_prop_flight(g, guid, flight);
+            }
+        }
+
+        self.active_prop_flights = kept;
+    }
+
     #[cfg(test)]
     fn drain_paced_ue_ops(
         &mut self,
@@ -5463,6 +5617,7 @@ impl DecorationSyncManager {
                     for dg in &local_descendants {
                         self.mark_echo_suppression(*dg);
                         self.active_throw_flights.remove(dg);
+                        self.active_prop_flights.remove(dg);
                         let tracked_weak = self.actor_weaks.remove(dg);
                         if let Some(g_ref) = g {
                             self.ue_destroy_decoration(g_ref, *dg, tracked_weak);
@@ -5475,14 +5630,15 @@ impl DecorationSyncManager {
                     }
 
                     // Recreate target record first (animate parabolic throw flight only for newly
-                    // placed remote cables, never style swaps or late endpoint updates of existing
-                    // cables).
-                    let effective_throw_origin =
-                        if !existed_locally && *is_throw && is_cable_record(record) {
-                            throw_origin
-                        } else {
-                            None
-                        };
+                    // placed remote cables, props, or ornaments; never style swaps or updates).
+                    let effective_throw_origin = if !existed_locally
+                        && *is_throw
+                        && (is_cable_record(record) || is_prop_or_ornament_record(record))
+                    {
+                        throw_origin
+                    } else {
+                        None
+                    };
                     self.spawn_and_track_local(g, zone, record, *is_throw, effective_throw_origin);
 
                     // Recreate surviving children top-down (parent-before-child).
@@ -5523,6 +5679,7 @@ impl DecorationSyncManager {
                     // Evict active flight & pending settle timers BEFORE destroying the UE actor so
                     // no tick can touch a dying actor reference.
                     self.active_throw_flights.remove(&dg);
+                    self.active_prop_flights.remove(&dg);
                     self.pending_adjustments.retain(|p| p.guid != dg);
                     self.pending_curve_refines.retain(|p| p.guid != dg);
                     self.pending_swing_settles.retain(|p| p.guid != dg);
@@ -5609,8 +5766,19 @@ impl DecorationSyncManager {
         self.clear_recently_deleted(record.guid);
         self.local_applied_insert(zone, record.clone());
 
-        let valid_flight_origin = throw_origin.filter(|origin| {
-            is_cable_record(record)
+        let valid_cable_flight_origin = throw_origin
+            .as_ref()
+            .filter(|origin| {
+                is_cable_record(record)
+                    && origin.author_peer != self.local_peer_id
+                    && is_finite_vec3_f32(origin.hand_pos)
+                    && !is_origin_f32(origin.hand_pos)
+            })
+            .cloned();
+        let valid_prop_flight_origin = throw_origin.filter(|origin| {
+            is_throw
+                && is_prop_or_ornament_record(record)
+                && !is_cable_record(record)
                 && origin.author_peer != self.local_peer_id
                 && is_finite_vec3_f32(origin.hand_pos)
                 && !is_origin_f32(origin.hand_pos)
@@ -5618,12 +5786,12 @@ impl DecorationSyncManager {
 
         if let Some(g_ref) = g {
             let flight_started =
-                self.ue_create_decoration(g_ref, record, valid_flight_origin.as_ref());
+                self.ue_create_decoration(g_ref, record, valid_cable_flight_origin.as_ref());
             if is_cable_record(record) {
                 if let (
                     Some(origin),
                     Some((target_pts, cable_weak, initial_cable_len, final_cable_len)),
-                ) = (valid_flight_origin, flight_started)
+                ) = (valid_cable_flight_origin, flight_started)
                 {
                     let start_target = target_pts[0];
                     let end_target = *target_pts.last().unwrap();
@@ -5704,11 +5872,46 @@ impl DecorationSyncManager {
                 {
                     self.ue_apply_prop_scale(g_ref, record.guid, record.rendered_mesh_scale);
                 }
+                if let Some(origin) = valid_prop_flight_origin {
+                    if let Some(actor) = self.resolve_actor_for_guid(g_ref, record.guid) {
+                        let target_pos = unsafe { read_actor_world_location_ue(g_ref, actor) }
+                            .filter(|p| is_finite_vec3_f32(*p) && !is_origin_f32(*p))
+                            .unwrap_or([
+                                record.start_translation[0] as f32,
+                                record.start_translation[1] as f32,
+                                record.start_translation[2] as f32,
+                            ]);
+                        if is_valid_throw_origin(origin.hand_pos, target_pos) {
+                            let duration_secs = vanilla_throw_flight_duration_secs(
+                                origin.hand_pos,
+                                target_pos,
+                                false,
+                            );
+                            unsafe {
+                                ue_set_actor_world_location(g_ref, actor, origin.hand_pos);
+                            }
+                            self.mark_echo_suppression(record.guid);
+                            self.register_active_prop_flight(
+                                Some(g_ref),
+                                ActivePropThrowFlight {
+                                    zone_epoch: self.zone_epoch,
+                                    location_id: zone.to_string(),
+                                    guid: record.guid,
+                                    author_peer: origin.author_peer,
+                                    start_pos: origin.hand_pos,
+                                    target_pos,
+                                    elapsed_secs: 0.0,
+                                    duration_secs,
+                                },
+                            );
+                        }
+                    }
+                }
             }
         } else {
             // Headless telemetry for Neon/Icicle & remote throw-flight rules so unit tests
             // exercise identical gating, distance, concurrency cap, and purge invariants.
-            if let Some(origin) = valid_flight_origin {
+            if let Some(origin) = valid_cable_flight_origin {
                 let target_pts: Vec<[f32; 3]> =
                     ensure_valid_cable_curve(record, record.particle_positions.len())
                         .into_iter()
@@ -5774,6 +5977,30 @@ impl DecorationSyncManager {
                         self.remote_tether_phase2_handoffs =
                             self.remote_tether_phase2_handoffs.saturating_add(1);
                     }
+                }
+            }
+            if let Some(origin) = valid_prop_flight_origin {
+                let target_pos = [
+                    record.start_translation[0] as f32,
+                    record.start_translation[1] as f32,
+                    record.start_translation[2] as f32,
+                ];
+                if is_valid_throw_origin(origin.hand_pos, target_pos) {
+                    let duration_secs =
+                        vanilla_throw_flight_duration_secs(origin.hand_pos, target_pos, false);
+                    self.register_active_prop_flight(
+                        None,
+                        ActivePropThrowFlight {
+                            zone_epoch: self.zone_epoch,
+                            location_id: zone.to_string(),
+                            guid: record.guid,
+                            author_peer: origin.author_peer,
+                            start_pos: origin.hand_pos,
+                            target_pos,
+                            elapsed_secs: 0.0,
+                            duration_secs,
+                        },
+                    );
                 }
             }
             if is_neon_style(&record.style_path) {
@@ -6011,6 +6238,7 @@ impl DecorationSyncManager {
         for dg in &plan.destroy_order {
             self.mark_echo_suppression(*dg);
             self.active_throw_flights.remove(dg);
+            self.active_prop_flights.remove(dg);
             let _ = self.local_applied_remove(zone, *dg);
             self.actor_weaks.remove(dg);
         }
@@ -6872,6 +7100,24 @@ impl DecorationSyncManager {
         if !is_cable_record(record) {
             if let Some(old) = self.remote_held_tethers.remove(&author_peer) {
                 self.queue_or_destroy_cosmetic_actor(g, old.actor_weak);
+            }
+            if is_prop_or_ornament_record(record) {
+                let target_pos = [
+                    record.start_translation[0] as f32,
+                    record.start_translation[1] as f32,
+                    record.start_translation[2] as f32,
+                ];
+                let hand_pos = author_hand_origin
+                    .filter(|(peer, pos)| {
+                        *peer == author_peer && is_valid_throw_origin(*pos, target_pos)
+                    })
+                    .map(|(_, pos)| pos)?;
+                return Some(ThrowFlightOrigin {
+                    author_peer,
+                    hand_pos,
+                    start_at_phase2: false,
+                    seeded_particles: None,
+                });
             }
             return None;
         }
@@ -13281,6 +13527,7 @@ mod tests {
             vel: [0; 3],
             flags: 0,
             aim_pitch_i8: 0,
+            flight_sparkle: 0,
         });
         assert!(proxies.on_net_message(None, 1, &pose_ok));
         let mut outfits = crate::sync::outfits::OutfitSyncManager::default();
@@ -13307,6 +13554,7 @@ mod tests {
             vel: [0; 3],
             flags: pose_flags::IS_HIDDEN_IN_SCENE,
             aim_pitch_i8: 0,
+            flight_sparkle: 0,
         });
         assert!(proxies.on_net_message(None, 1, &pose_hidden));
         proxies.tick(None, 0.12, &mut outfits, &mut p_out);
@@ -15886,5 +16134,320 @@ mod tests {
 
         // Tight 1.02x slack keeps 600 cm tether within ~612 cm (never 648 cm over-sag).
         assert!((held_tether_cable_length_for_span(600.0) - 612.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn remote_prop_and_ornament_throw_flight_lifecycle_pause_and_guards() {
+        let mut mgr = DecorationSyncManager::default();
+        mgr.set_session(true, true, HOST_PEER_ID);
+        mgr.set_local_zone("Suburb01");
+        let mut out = Vec::new();
+        let hand = [100.0f32, 200.0, 260.0];
+        let prop_style = "/Game/Blueprints/DecorationData/Props/DS_Prop_CandyCane.DS_Prop_CandyCane";
+        let cable_style = DEFAULT_HELD_TETHER_STYLE_PATH;
+
+        // Seed a stale held tether for peer 1; throwing a prop must clear it cleanly.
+        assert!(mgr.on_net_message_with_hand_origin(
+            None,
+            1,
+            &NetMessage::PlayerHeldTether {
+                peer_id: 1,
+                active: true,
+                zone_id: "Suburb01".to_string(),
+                style_asset_path: cable_style.to_string(),
+                anchor_pos: [300.0, 200.0, 260.0],
+                palette: DEFAULT_HELD_TETHER_PALETTE,
+            },
+            Some((1, hand)),
+            &mut out,
+        ));
+        assert_eq!(mgr.active_remote_held_tethers_len(), 1);
+
+        // Remote prop throw starts active_prop_flights (NOT active_throw_flights).
+        let g_prop = test_guid(201);
+        let prop_pos = [500.0, 200.0, 260.0];
+        let prop_rec = make_prop(g_prop, prop_style, prop_pos, None);
+        assert!(mgr.on_net_message_with_hand_origin(
+            None,
+            1,
+            &NetMessage::DecEditReq {
+                location_id: "Suburb01".to_string(),
+                guid: g_prop,
+                op: DecEditOp::Upsert {
+                    record: prop_rec.clone(),
+                    is_throw: true,
+                },
+            },
+            Some((1, hand)),
+            &mut out,
+        ));
+        assert_eq!(mgr.active_remote_held_tethers_len(), 0);
+        assert_eq!(mgr.active_throw_flights_len(), 0);
+        assert_eq!(mgr.active_prop_flights_len(), 1);
+        let fl = &mgr.active_prop_flights[&g_prop];
+        assert_eq!(fl.author_peer, 1);
+        assert_eq!(fl.start_pos, hand);
+        assert_eq!(fl.target_pos, [500.0, 200.0, 260.0]);
+        let expected_dur = vanilla_throw_flight_duration_secs(hand, fl.target_pos, false);
+        assert!((fl.duration_secs - expected_dur).abs() < 1e-6);
+
+        // Mid-flight ballistic arc rises above straight-line lerp.
+        let mid = eval_vanilla_ballistic_arc(fl.start_pos, fl.target_pos, expected_dur, expected_dur * 0.5);
+        assert!(mid[2] > 260.0);
+
+        // Local save-diff polling / upsert guards drop reads while flight is active.
+        let rd = PendingLocalActorRead {
+            zone_epoch: mgr.zone_epoch,
+            location_id: "Suburb01".to_string(),
+            actor_weak: FWeakObjectPtr::INVALID,
+            known_guid: Some(g_prop),
+            delay_secs: 0.0,
+            elapsed_secs: 0.0,
+            prev_cable_endpoints: None,
+            held_preview_end: None,
+            require_cable_stability: false,
+        };
+        assert_eq!(
+            mgr.process_ready_local_actor_read_with_live_particles(
+                None,
+                rd,
+                Some(prop_rec.clone()),
+                true,
+                None,
+                &mut out,
+            ),
+            LocalActorReadOutcome::Dropped
+        );
+        assert!(!mgr.handle_local_upsert_event(
+            None,
+            "Suburb01",
+            prop_rec.clone(),
+            core::ptr::null_mut(),
+            Some(true),
+            None,
+            false,
+        ));
+
+        // Pause freezes prop flight clock.
+        mgr.tick(None, 0.05, &mut out);
+        let elapsed_before_pause = mgr.active_prop_flights[&g_prop].elapsed_secs;
+        assert!((elapsed_before_pause - 0.05).abs() < 1e-6);
+        mgr.tick_with_peer_hand_lookup_and_pause(None, 0.25, true, &mut out, |_, _| None);
+        assert!((mgr.active_prop_flights[&g_prop].elapsed_secs - elapsed_before_pause).abs() < 1e-9);
+
+        // Completing the flight clears active_prop_flights and keeps echo suppression active.
+        mgr.tick(None, 0.25, &mut out);
+        mgr.tick(None, 0.25, &mut out);
+        assert_eq!(mgr.active_prop_flights_len(), 0);
+        assert!(mgr.is_echo_suppressed(g_prop));
+
+        // Re-upsert of existing prop never re-animates flight.
+        assert!(mgr.on_net_message_with_hand_origin(
+            None,
+            1,
+            &NetMessage::DecEditReq {
+                location_id: "Suburb01".to_string(),
+                guid: g_prop,
+                op: DecEditOp::Upsert {
+                    record: make_prop(g_prop, prop_style, [520.0, 200.0, 260.0], None),
+                    is_throw: true,
+                },
+            },
+            Some((1, hand)),
+            &mut out,
+        ));
+        assert_eq!(mgr.active_prop_flights_len(), 0);
+
+        // Gating rejections: is_throw=false, origin hand, mismatched peer, distance > max.
+        for (idx, is_throw, origin_opt) in [
+            (202u8, false, Some((1u8, hand))),
+            (203, true, Some((1, [0.0, 0.0, 0.0]))),
+            (204, true, Some((2, hand))),
+            (205, true, Some((1, [hand[0] + THROW_FLIGHT_MAX_DIST_CM + 500.0, hand[1], hand[2]]))),
+            (206, true, Some((1, [f32::NAN, hand[1], hand[2]]))),
+        ] {
+            let gi = test_guid(idx);
+            assert!(mgr.on_net_message_with_hand_origin(
+                None,
+                1,
+                &NetMessage::DecEditReq {
+                    location_id: "Suburb01".to_string(),
+                    guid: gi,
+                    op: DecEditOp::Upsert {
+                        record: make_prop(gi, prop_style, prop_pos, None),
+                        is_throw,
+                    },
+                },
+                origin_opt,
+                &mut out,
+            ));
+            assert_eq!(mgr.active_prop_flights_len(), 0, "idx={idx} should not animate");
+        }
+
+        // Local peer's own throw never animates.
+        let g_local = test_guid(207);
+        mgr.spawn_and_track_local(
+            None,
+            "Suburb01",
+            &make_prop(g_local, prop_style, prop_pos, None),
+            true,
+            Some(ThrowFlightOrigin {
+                author_peer: HOST_PEER_ID,
+                hand_pos: hand,
+                start_at_phase2: false,
+                seeded_particles: None,
+            }),
+        );
+        assert_eq!(mgr.active_prop_flights_len(), 0);
+
+        // Remote ornament (BigBlue) animates and keeps unit settled scale invariant.
+        let g_orn = test_guid(208);
+        let mut orn = make_prop(
+            g_orn,
+            "/Game/Blueprints/DecorationData/Props/DS_Prop_BigOrnament.DS_Prop_BigOrnament",
+            [420.0, 200.0, 300.0],
+            None,
+        );
+        orn.class_path =
+            "/Game/Blueprints/Decorations/Ornaments/BP_Dec_Ornament_BigBlue.BP_Dec_Ornament_BigBlue_C"
+                .to_string();
+        assert_eq!(choose_settled_prop_scale(&orn, [0.4, 0.4, 0.4], Some([0.4, 0.4, 0.4])), [1.0, 1.0, 1.0]);
+        assert!(mgr.on_net_message_with_hand_origin(
+            None,
+            1,
+            &NetMessage::DecEditReq {
+                location_id: "Suburb01".to_string(),
+                guid: g_orn,
+                op: DecEditOp::Upsert {
+                    record: orn,
+                    is_throw: true,
+                },
+            },
+            Some((1, hand)),
+            &mut out,
+        ));
+        assert_eq!(mgr.active_prop_flights_len(), 1);
+    }
+
+    #[test]
+    fn remote_prop_flight_cap_eviction_delete_disconnect_zone_and_hide() {
+        let mut mgr = DecorationSyncManager::default();
+        mgr.set_session(true, true, HOST_PEER_ID);
+        mgr.set_local_zone("Suburb01");
+        let mut out = Vec::new();
+        let hand = [100.0f32, 200.0, 260.0];
+        let prop_style = "/Game/Blueprints/DecorationData/Props/DS_Prop_CandyCane.DS_Prop_CandyCane";
+
+        // Burst MAX_ACTIVE_PROP_FLIGHTS + 4 throws; oldest 4 are evicted so cap stays at 16.
+        for i in 0..(MAX_ACTIVE_PROP_FLIGHTS + 4) {
+            let g_i = test_guid(1 + i as u8);
+            let rec = make_prop(
+                g_i,
+                prop_style,
+                [300.0 + i as f64 * 10.0, 200.0, 260.0],
+                None,
+            );
+            assert!(mgr.on_net_message_with_hand_origin(
+                None,
+                1,
+                &NetMessage::DecEditReq {
+                    location_id: "Suburb01".to_string(),
+                    guid: g_i,
+                    op: DecEditOp::Upsert {
+                        record: rec,
+                        is_throw: true,
+                    },
+                },
+                Some((1, hand)),
+                &mut out,
+            ));
+            assert!(mgr.active_prop_flights_len() <= MAX_ACTIVE_PROP_FLIGHTS);
+            mgr.tick(None, 0.005, &mut out);
+        }
+        assert_eq!(mgr.active_prop_flights_len(), MAX_ACTIVE_PROP_FLIGHTS);
+        assert!(!mgr.active_prop_flights.contains_key(&test_guid(1)));
+        assert!(!mgr.active_prop_flights.contains_key(&test_guid(4)));
+        assert!(mgr.active_prop_flights.contains_key(&test_guid((MAX_ACTIVE_PROP_FLIGHTS + 4) as u8)));
+
+        // Delete removes target immediately.
+        let del_guid = test_guid((MAX_ACTIVE_PROP_FLIGHTS + 4) as u8);
+        assert!(mgr.on_net_message(
+            None,
+            1,
+            &NetMessage::DecEditReq {
+                location_id: "Suburb01".to_string(),
+                guid: del_guid,
+                op: DecEditOp::Delete {
+                    cascade_children: false,
+                },
+            },
+            &mut out,
+        ));
+        assert!(!mgr.active_prop_flights.contains_key(&del_guid));
+        assert_eq!(mgr.active_prop_flights_len(), MAX_ACTIVE_PROP_FLIGHTS - 1);
+
+        // Peer 2 flight survives peer 1 disconnect.
+        let g_p2 = test_guid(250);
+        assert!(mgr.on_net_message_with_hand_origin(
+            None,
+            2,
+            &NetMessage::DecEditReq {
+                location_id: "Suburb01".to_string(),
+                guid: g_p2,
+                op: DecEditOp::Upsert {
+                    record: make_prop(g_p2, prop_style, [420.0, 220.0, 260.0], None),
+                    is_throw: true,
+                },
+            },
+            Some((2, hand)),
+            &mut out,
+        ));
+        mgr.on_peer_disconnected_ue(None, 1);
+        assert_eq!(mgr.active_prop_flights_len(), 1);
+        assert!(mgr.active_prop_flights.contains_key(&g_p2));
+
+        // Cutscene hide clears active prop flights.
+        mgr.on_scene_hide_changed(None, true);
+        assert_eq!(mgr.active_prop_flights_len(), 0);
+
+        // Zone change clears active prop flights.
+        let g_z = test_guid(251);
+        assert!(mgr.on_net_message_with_hand_origin(
+            None,
+            2,
+            &NetMessage::DecEditReq {
+                location_id: "Suburb01".to_string(),
+                guid: g_z,
+                op: DecEditOp::Upsert {
+                    record: make_prop(g_z, prop_style, [420.0, 220.0, 260.0], None),
+                    is_throw: true,
+                },
+            },
+            Some((2, hand)),
+            &mut out,
+        ));
+        assert_eq!(mgr.active_prop_flights_len(), 1);
+        mgr.set_local_zone("Midtown");
+        assert_eq!(mgr.active_prop_flights_len(), 0);
+
+        // Session leave clears active prop flights.
+        let g_s = test_guid(252);
+        assert!(mgr.on_net_message_with_hand_origin(
+            None,
+            2,
+            &NetMessage::DecEditReq {
+                location_id: "Midtown".to_string(),
+                guid: g_s,
+                op: DecEditOp::Upsert {
+                    record: make_prop(g_s, prop_style, [420.0, 220.0, 260.0], None),
+                    is_throw: true,
+                },
+            },
+            Some((2, hand)),
+            &mut out,
+        ));
+        assert_eq!(mgr.active_prop_flights_len(), 1);
+        mgr.set_session_ue(None, false, true, HOST_PEER_ID);
+        assert_eq!(mgr.active_prop_flights_len(), 0);
     }
 }

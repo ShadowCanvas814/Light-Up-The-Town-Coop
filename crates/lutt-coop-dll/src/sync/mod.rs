@@ -19,6 +19,7 @@ pub mod bootstrap_bundle;
 pub mod catalog;
 pub mod cinematics;
 pub mod decorations;
+pub mod flight;
 pub mod gvas_options;
 pub mod outfits;
 pub mod progression;
@@ -85,6 +86,48 @@ pub fn is_in_playable_world() -> bool {
         .ok()
         .map(|st| streaming::is_playable_zone(st.streaming.local_location_id()))
         .unwrap_or(false)
+}
+
+/// Updates the local player's Starlight Flight mode (persisted in `CoopConfig.flight_mode`).
+/// Applies in solo and co-op sessions alike without resetting on disconnect.
+pub fn set_local_flight_mode(mode: lutt_protocol::messages::FlightMode) {
+    let g = GAMEPLAY_GLOBALS.get().copied();
+    if let Ok(mut st) = gameplay_state_lock().lock() {
+        st.proxies.set_local_flight_mode(mode, g);
+    }
+}
+
+/// Returns the local player's currently configured Starlight Flight mode.
+pub fn local_flight_mode() -> lutt_protocol::messages::FlightMode {
+    gameplay_state_lock()
+        .lock()
+        .map(|st| st.proxies.local_flight_mode())
+        .unwrap_or_default()
+}
+
+/// Queues a local Starlight Flight toggle (`None` toggles, `Some(true)` engages when flight is
+/// enabled, `Some(false)` disengages). Returns whether local flight mode is currently enabled.
+pub fn request_toggle_local_flight(enable: Option<bool>) -> bool {
+    gameplay_state_lock()
+        .lock()
+        .map(|mut st| st.proxies.request_toggle_local_flight(enable))
+        .unwrap_or(false)
+}
+
+/// Returns true while the local character is actively flying.
+pub fn is_local_flying() -> bool {
+    gameplay_state_lock()
+        .lock()
+        .map(|st| st.proxies.is_local_flying())
+        .unwrap_or(false)
+}
+
+/// Returns `(is_flying, is_boosting, active_local_sparkles)` for the local character.
+pub fn local_flight_stats() -> (bool, bool, usize) {
+    gameplay_state_lock()
+        .lock()
+        .map(|st| st.proxies.local_flight_stats())
+        .unwrap_or((false, false, 0))
 }
 
 /// UE5 `UFunction` names intercepted across the 6 gameplay sync domains.
@@ -1507,9 +1550,11 @@ pub fn tick_gameplay(
         .set_zone_context(g, &loc, settled, same_zone_peers, local_pos);
 
     // 4. Tick outfits, proxies, decorations, progression, and cinematics.
+    let physics_paused = st.game_paused || st.streaming.is_loading_hud_hidden(g);
+    st.proxies
+        .set_local_flight_context(physics_paused, st.move_speed_pct);
     st.outfits.tick(g, dt, out_msgs);
     st.proxies.tick(g, dt, &mut st.outfits, out_msgs);
-    let physics_paused = st.game_paused || st.streaming.is_loading_hud_hidden(g);
     let proxies_ref = &st.proxies;
     st.decorations.tick_with_peer_hand_lookup_and_pause(
         g,

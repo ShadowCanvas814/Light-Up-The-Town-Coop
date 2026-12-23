@@ -171,6 +171,7 @@ fn inbound_chunk_router_rejects_mismatched_chunk_metadata() {
         vel: [0; 3],
         flags: 0,
         aim_pitch_i8: 0,
+        flight_sparkle: 0,
     });
     let _frames = encode_framed_message_on(&msg, Channel::Reliable, 64).unwrap();
     let mut r2 = InboundChunkRouter::new();

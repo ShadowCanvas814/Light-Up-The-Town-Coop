@@ -13,7 +13,7 @@ use std::time::Duration;
 use lutt_protocol::config::{CutsceneSkipInputMode, HoldToggleMode, PromptPlatform, SprintMode};
 use lutt_protocol::input_conflict::{ActionSlot, BindCheck, DeviceSlot, ImcContext};
 use lutt_protocol::messages::{
-    AdjustmentRawData, AnimMontageId, CheatAction, CutsceneSkipMode, DecorationRecord,
+    AdjustmentRawData, AnimMontageId, CheatAction, CutsceneSkipMode, DecorationRecord, FlightMode,
     HeldItemKind, LobbyPrivacy, OutfitSlot, PurchaseKind, TravelMode, TutBarnStageKind,
     UserAdjustmentType,
 };
@@ -535,10 +535,44 @@ pub fn dispatch_json_rpc_line(raw: &str, status: &StatusView) -> String {
             if let Some(b) = v.get("nametags").and_then(|x| x.as_bool()) {
                 patch.nametags = Some(b);
             }
+            if let Some(s) = v.get("flight_mode").and_then(|x| x.as_str()) {
+                match FlightMode::parse_str(s) {
+                    Some(m) => patch.flight_mode = Some(m),
+                    None => return json_rpc_error(&id_json, -32602, &format!("Invalid flight_mode: {s}")),
+                }
+            }
             if let Some(b) = v.get("allow_drop_in").and_then(|x| x.as_bool()) {
                 patch.allow_drop_in = Some(b);
             }
             match ui::rpc_set_coop_config(patch) {
+                Ok(body) => json_rpc_ok(&id_json, &body),
+                Err(e) => json_rpc_error(&id_json, -32000, &e),
+            }
+        }
+        "set_flight_mode" => {
+            let v: serde_json::Value = serde_json::from_str(params).unwrap_or_default();
+            let Some(raw) = v
+                .get("mode")
+                .or_else(|| v.get("flight_mode"))
+                .and_then(|x| x.as_str())
+            else {
+                return json_rpc_error(&id_json, -32602, "Missing string param 'mode'");
+            };
+            let Some(mode) = FlightMode::parse_str(raw) else {
+                return json_rpc_error(&id_json, -32602, &format!("Invalid flight_mode: {raw}"));
+            };
+            match ui::rpc_set_flight_mode(mode) {
+                Ok(body) => json_rpc_ok(&id_json, &body),
+                Err(e) => json_rpc_error(&id_json, -32000, &e),
+            }
+        }
+        "toggle_flight" => {
+            let v: serde_json::Value = serde_json::from_str(params).unwrap_or_default();
+            let enable = v
+                .get("enable")
+                .or_else(|| v.get("enabled"))
+                .and_then(|x| x.as_bool());
+            match ui::rpc_toggle_flight(enable) {
                 Ok(body) => json_rpc_ok(&id_json, &body),
                 Err(e) => json_rpc_error(&id_json, -32000, &e),
             }
@@ -2148,6 +2182,43 @@ mod tests {
             r#"{"jsonrpc":"2.0","id":74,"method":"coop_leave_session"}"#,
             &status,
         );
+    }
+
+    #[test]
+    fn flight_mode_and_toggle_rpc_roundtrip() {
+        let _guard = ui::COOP_UI_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let status = boot::StatusView::default();
+        let bad = dispatch_json_rpc_line(
+            r#"{"jsonrpc":"2.0","id":80,"method":"set_flight_mode","params":{"mode":"plasma"}}"#,
+            &status,
+        );
+        assert!(bad.contains("-32602"), "{bad}");
+
+        let ok_gold = dispatch_json_rpc_line(
+            r#"{"jsonrpc":"2.0","id":81,"method":"set_flight_mode","params":{"mode":"gold"}}"#,
+            &status,
+        );
+        let vg: serde_json::Value = serde_json::from_str(&ok_gold).expect("valid gold json");
+        assert_eq!(vg["result"]["flight_mode"], "gold");
+        assert!(vg["result"]["active_local_sparkles"].is_u64());
+
+        let tog = dispatch_json_rpc_line(
+            r#"{"jsonrpc":"2.0","id":82,"method":"toggle_flight","params":{"enable":true}}"#,
+            &status,
+        );
+        let vt: serde_json::Value = serde_json::from_str(&tog).expect("valid toggle json");
+        assert_eq!(vt["result"]["flight_mode"], "gold");
+        assert_eq!(vt["result"]["enabled"], true);
+        assert!(vt["result"]["is_flying"].is_boolean());
+        assert!(vt["result"]["is_boosting"].is_boolean());
+        assert!(vt["result"]["active_local_sparkles"].is_u64());
+
+        let ok_off = dispatch_json_rpc_line(
+            r#"{"jsonrpc":"2.0","id":83,"method":"set_flight_mode","params":{"mode":"off"}}"#,
+            &status,
+        );
+        let vo: serde_json::Value = serde_json::from_str(&ok_off).expect("valid off json");
+        assert_eq!(vo["result"]["flight_mode"], "off");
     }
 }
 

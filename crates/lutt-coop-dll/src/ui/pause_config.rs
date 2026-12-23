@@ -4,7 +4,10 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use lutt_ue5::{slate_visibility, text_justify, EngineGlobals, FWeakObjectPtr, UObject};
+use lutt_protocol::messages::FlightMode;
+use lutt_ue5::{
+    slate_visibility, text_justify, EngineGlobals, FLinearColor, FWeakObjectPtr, UObject,
+};
 use serde::Serialize;
 
 use crate::boot::MOD_VERSION;
@@ -79,6 +82,16 @@ pub const PAUSE_MODAL_AUDIT_RECTS: &[(f64, f64, f64, f64)] = &[
     (166.0, 842.0, 1466.0, 44.0),  // Footer status banner
 ];
 
+/// Garland-safe bounding boxes for the Pause `SETTINGS` right column cards (X=914, W=718).
+pub const SETTINGS_RIGHT_AUDIT_RECTS: &[(f64, f64, f64, f64)] = &[
+    (914.0, 184.0, 718.0, 94.0),  // Head Bounce
+    (914.0, 288.0, 718.0, 94.0),  // Player Nametags
+    (914.0, 392.0, 718.0, 94.0),  // Allow Drop-In Join
+    (914.0, 496.0, 718.0, 104.0), // Starlight Flight (strictly inside Y=244..810)
+    (914.0, 610.0, 718.0, 88.0),  // Active Co-op Save Slot
+    (914.0, 708.0, 718.0, 96.0),  // Co-op Settings Isolation
+];
+
 /// Garland-safe bounding boxes for every card and control inside the Night-Sky `SANDBOX` tab.
 pub const SANDBOX_TAB_AUDIT_RECTS: &[(f64, f64, f64, f64)] = &[
     (166.0, 184.0, 1466.0, 46.0),  // Banner card
@@ -93,9 +106,10 @@ pub const SANDBOX_TAB_AUDIT_RECTS: &[(f64, f64, f64, f64)] = &[
     (671.0, 474.0, 456.0, 44.0),   // Unlock All 36 Outfits
     (1152.0, 474.0, 456.0, 44.0),  // Unlock All Towns
     (166.0, 550.0, 1466.0, 268.0), // Live Sandbox Rules & Time of Day card
-    (190.0, 628.0, 456.0, 50.0),   // Free Shopping toggle
-    (671.0, 628.0, 456.0, 50.0),   // Unlimited Lights toggle
-    (1152.0, 628.0, 456.0, 50.0),  // Walk Speed cycle
+    (190.0, 628.0, 342.0, 50.0),   // Free Shopping toggle
+    (548.0, 628.0, 342.0, 50.0),   // Unlimited Lights toggle
+    (906.0, 628.0, 342.0, 50.0),   // Walk Speed cycle
+    (1266.0, 628.0, 342.0, 50.0),  // Starlight Flight cycle
     (190.0, 742.0, 268.0, 52.0),   // Time of Day: AUTO
     (478.0, 742.0, 268.0, 52.0),   // Time of Day: DAY
     (765.0, 742.0, 268.0, 52.0),   // Time of Day: EVENING
@@ -106,8 +120,20 @@ pub const SANDBOX_TAB_AUDIT_RECTS: &[(f64, f64, f64, f64)] = &[
 pub fn verify_pause_modal_garland_safety() -> bool {
     PAUSE_MODAL_AUDIT_RECTS
         .iter()
+        .chain(SETTINGS_RIGHT_AUDIT_RECTS.iter())
         .chain(SANDBOX_TAB_AUDIT_RECTS.iter())
         .all(|&(x, y, w, h)| is_within_garland_safe_bounds(x, y, w, h))
+}
+
+/// Returns `(fill, text)` Night-Sky pill colors for a given local `FlightMode`.
+pub fn flight_mode_pill_colors(mode: FlightMode) -> (FLinearColor, FLinearColor) {
+    match mode {
+        FlightMode::Off => (COLOR_PILL_INACTIVE, COLOR_TEXT_STARLIGHT),
+        FlightMode::Gold => (COLOR_TEXT_WARM_GOLD, COLOR_TEXT_ESPRESSO),
+        FlightMode::Silver => (COLOR_SKY_BLUE, COLOR_TEXT_ESPRESSO),
+        FlightMode::Rgb => (COLOR_LILAC, COLOR_TEXT_ESPRESSO),
+        FlightMode::Plain => (color_mint(0.92), COLOR_TEXT_ESPRESSO),
+    }
 }
 
 /// Clamps `PauseCoopTab::Sandbox` back to `PauseCoopTab::Session` whenever the local player is not
@@ -1133,7 +1159,7 @@ unsafe fn build_settings_tab(
         }
     }
 
-    // Right Column (X=914, W=718)
+    // Right Column (X=914, W=718, strictly inside Y=184..810)
     let right_toggles: [(&str, &str, bool, CoopWidgetRole); 3] = [
         (
             "HEAD BOUNCE",
@@ -1155,7 +1181,7 @@ unsafe fn build_settings_tab(
         ),
     ];
     for (i, (title, sub, on, role)) in right_toggles.into_iter().enumerate() {
-        let ry = 184.0 + (i as f64) * 120.0;
+        let ry = 184.0 + (i as f64) * 104.0;
         let ro = is_guest_readonly_setting(model.in_session, model.is_host, &role);
         let is_local_setting = !ro && guest_ro;
         let shown_title = format_setting_card_title(title, guest_ro, is_local_setting);
@@ -1166,7 +1192,7 @@ unsafe fn build_settings_tab(
             914.0,
             ry,
             718.0,
-            106.0,
+            94.0,
             if ro { ro_card_bg } else { COLOR_TWILIGHT_CARD },
             !ro,
         );
@@ -1176,9 +1202,9 @@ unsafe fn build_settings_tab(
             inner,
             &shown_title,
             936.0,
-            ry + 16.0,
+            ry + 14.0,
             456.0,
-            26.0,
+            24.0,
             if ro { host_title_col } else { COLOR_TEXT_WARM_GOLD },
             14.0,
             true,
@@ -1190,9 +1216,9 @@ unsafe fn build_settings_tab(
             inner,
             sub,
             936.0,
-            ry + 48.0,
+            ry + 42.0,
             456.0,
-            44.0,
+            40.0,
             if ro { host_sub_col } else { COLOR_TEXT_SUBTITLE },
             11.5,
             false,
@@ -1208,7 +1234,7 @@ unsafe fn build_settings_tab(
             tcol = COLOR_TEXT_SUBTITLE;
         }
         if let Some(vis) = ue_ui::add_night_sky_button(
-            g, world, pc, wt, inner, lbl, 1418.0, ry + 29.0, 192.0, 48.0, fill, tcol, 14.0,
+            g, world, pc, wt, inner, lbl, 1418.0, ry + 23.0, 192.0, 48.0, fill, tcol, 14.0,
         ) {
             if ro {
                 ue_ui::set_modal_button_opacity(g, &vis, host_btn_opacity);
@@ -1217,29 +1243,89 @@ unsafe fn build_settings_tab(
         }
     }
 
-    // Read-only active Co-op Save Slot card
-    ue_ui::add_night_sky_card(g, wt, inner, 914.0, 544.0, 718.0, 106.0, COLOR_CARD_ELEVATED, true);
+    // Personal Starlight Flight card (editable by Host, Guests, and Solo alike).
+    let flight_title = format_setting_card_title("STARLIGHT FLIGHT", guest_ro, true);
+    let (fl_fill, fl_tcol) = flight_mode_pill_colors(model.config.flight_mode);
+    ue_ui::add_night_sky_card(
+        g,
+        wt,
+        inner,
+        914.0,
+        496.0,
+        718.0,
+        104.0,
+        COLOR_TWILIGHT_CARD,
+        true,
+    );
     let _ = ue_ui::add_label(
-        g, wt, inner, "CO-OP SAVE SLOT (SWITCH AT MAIN MENU)", 936.0, 560.0, 670.0, 26.0,
+        g,
+        wt,
+        inner,
+        &flight_title,
+        936.0,
+        510.0,
+        440.0,
+        24.0,
+        COLOR_TEXT_WARM_GOLD,
+        14.0,
+        true,
+        text_justify::LEFT,
+    );
+    let _ = ue_ui::add_wrapped_label(
+        g,
+        wt,
+        inner,
+        "Double-tap Space/A or F | Shift/L3 Boost\nCycles OFF, Gold, Silver, RGB, Plain (saved locally).",
+        936.0,
+        538.0,
+        440.0,
+        48.0,
+        COLOR_TEXT_SUBTITLE,
+        11.2,
+        false,
+        text_justify::LEFT,
+    );
+    if let Some(vis) = ue_ui::add_night_sky_button(
+        g,
+        world,
+        pc,
+        wt,
+        inner,
+        model.config.flight_mode.label(),
+        1388.0,
+        524.0,
+        222.0,
+        48.0,
+        fl_fill,
+        fl_tcol,
+        14.0,
+    ) {
+        registry.register(vis.btn, CoopWidgetRole::PauseCycleFlightMode);
+    }
+
+    // Read-only active Co-op Save Slot card
+    ue_ui::add_night_sky_card(g, wt, inner, 914.0, 610.0, 718.0, 88.0, COLOR_CARD_ELEVATED, true);
+    let _ = ue_ui::add_label(
+        g, wt, inner, "CO-OP SAVE SLOT (SWITCH AT MAIN MENU)", 936.0, 622.0, 670.0, 24.0,
         COLOR_TEXT_WARM_GOLD, 13.5, true, text_justify::LEFT,
     );
     let slot_txt = model
         .active_or_selected_slot_display_name()
         .unwrap_or("No active co-op slot");
     let _ = ue_ui::add_label(
-        g, wt, inner, slot_txt, 936.0, 594.0, 640.0, 28.0, COLOR_TEXT_STARLIGHT, 15.0, true,
+        g, wt, inner, slot_txt, 936.0, 652.0, 640.0, 28.0, COLOR_TEXT_STARLIGHT, 15.0, true,
         text_justify::LEFT,
     );
 
     // Save-pollution protection notice card (inset well inside SAFE_RIGHT=1632 with autowrap)
-    ue_ui::add_night_sky_card(g, wt, inner, 914.0, 664.0, 718.0, 106.0, COLOR_TWILIGHT_CARD, false);
+    ue_ui::add_night_sky_card(g, wt, inner, 914.0, 708.0, 718.0, 96.0, COLOR_TWILIGHT_CARD, false);
     let _ = ue_ui::add_label(
         g,
         wt,
         inner,
         "CO-OP SETTINGS ISOLATION",
         936.0,
-        678.0,
+        720.0,
         460.0,
         24.0,
         color_mint(1.0),
@@ -1248,7 +1334,7 @@ unsafe fn build_settings_tab(
         text_justify::LEFT,
     );
     let iso_sub = if guest_ro {
-        "Host controls dimmed session rules; Player Nametags is local.\nSaved to CoopMod/config.toml — solo user_0.sav stays untouched."
+        "Host controls dimmed session rules; Nametags and Flight are local.\nSaved to CoopMod/config.toml. Solo user_0.sav stays untouched."
     } else {
         "Saved atomically to CoopMod/config.toml.\nCo-op settings never write to solo user_0.sav."
     };
@@ -1258,11 +1344,11 @@ unsafe fn build_settings_tab(
         inner,
         iso_sub,
         936.0,
-        706.0,
+        748.0,
         650.0,
-        52.0,
+        48.0,
         COLOR_TEXT_SUBTITLE,
-        11.5,
+        11.2,
         false,
         text_justify::LEFT,
     );
@@ -1524,7 +1610,7 @@ unsafe fn build_sandbox_tab(
         g,
         wt,
         inner,
-        "Host & Moderator Sandbox (Co-op Only — Solo Saves Untouched)",
+        "Host & Moderator Sandbox (Co-op Only, Solo Saves Untouched)",
         190.0,
         193.0,
         1418.0,
@@ -1832,11 +1918,11 @@ unsafe fn build_sandbox_tab(
         free_lbl,
         190.0,
         628.0,
-        456.0,
+        342.0,
         50.0,
         free_bg,
         free_fg,
-        13.5,
+        13.0,
     ) {
         registry.register(vis.btn, CoopWidgetRole::SandboxToggleFreeShopping);
     }
@@ -1853,13 +1939,13 @@ unsafe fn build_sandbox_tab(
         wt,
         inner,
         unl_lbl,
-        671.0,
+        548.0,
         628.0,
-        456.0,
+        342.0,
         50.0,
         unl_bg,
         unl_fg,
-        13.5,
+        13.0,
     ) {
         registry.register(vis.btn, CoopWidgetRole::SandboxToggleUnlimitedLights);
     }
@@ -1877,15 +1963,35 @@ unsafe fn build_sandbox_tab(
         wt,
         inner,
         &speed_lbl,
-        1152.0,
+        906.0,
         628.0,
-        456.0,
+        342.0,
         50.0,
         spd_bg,
         spd_fg,
-        13.5,
+        13.0,
     ) {
         registry.register(vis.btn, CoopWidgetRole::SandboxCycleMoveSpeed);
+    }
+
+    let flight_lbl = format!("Flight: {}", model.config.flight_mode.label());
+    let (flt_bg, flt_fg) = flight_mode_pill_colors(model.config.flight_mode);
+    if let Some(vis) = ue_ui::add_night_sky_button(
+        g,
+        world,
+        pc,
+        wt,
+        inner,
+        &flight_lbl,
+        1266.0,
+        628.0,
+        342.0,
+        50.0,
+        flt_bg,
+        flt_fg,
+        13.0,
+    ) {
+        registry.register(vis.btn, CoopWidgetRole::PauseCycleFlightMode);
     }
 
     // Subtle divider separating rules toggles from Time of Day selector
@@ -1973,6 +2079,9 @@ mod tests {
         assert!(is_guest_readonly_setting(true, false, &CoopWidgetRole::PauseToggleHeadBounce));
         assert!(is_guest_readonly_setting(true, false, &CoopWidgetRole::PauseToggleDropIn));
         assert!(!is_guest_readonly_setting(true, false, &CoopWidgetRole::PauseToggleNametags));
+        assert!(!is_guest_readonly_setting(true, false, &CoopWidgetRole::PauseCycleFlightMode));
+        assert!(!is_guest_readonly_setting(true, true, &CoopWidgetRole::PauseCycleFlightMode));
+        assert!(!is_guest_readonly_setting(false, false, &CoopWidgetRole::PauseCycleFlightMode));
 
         // Host & Solo can edit every setting.
         assert!(!is_guest_readonly_setting(true, true, &CoopWidgetRole::PauseCyclePrivacy));
@@ -2049,6 +2158,7 @@ mod tests {
         assert_eq!(PauseCoopTab::Sandbox.label(), "SANDBOX");
         for role in [
             CoopWidgetRole::PauseToggleMod(2),
+            CoopWidgetRole::PauseCycleFlightMode,
             CoopWidgetRole::SandboxGrantCoins(100),
             CoopWidgetRole::SandboxUnlockAllDecorations,
             CoopWidgetRole::SandboxUnlockAllOutfits,
@@ -2066,5 +2176,18 @@ mod tests {
         ] {
             assert!(role.is_pause_modal_role(), "expected pause modal role: {role:?}");
         }
+
+        // Settings right column cards fit within Y=184..810 with zero overlap,
+        // and the Starlight Flight card stays strictly within Y=244..810.
+        for pair in SETTINGS_RIGHT_AUDIT_RECTS.windows(2) {
+            let (_, y0, _, h0) = pair[0];
+            let (_, y1, _, _) = pair[1];
+            assert!(y0 + h0 <= y1, "settings right-col overlap: {y0}+{h0} > {y1}");
+        }
+        let (_, fl_y, _, fl_h) = SETTINGS_RIGHT_AUDIT_RECTS[3];
+        assert!(fl_y >= 244.0 && fl_y + fl_h <= 810.0);
+        let (_, last_y, _, last_h) = SETTINGS_RIGHT_AUDIT_RECTS[SETTINGS_RIGHT_AUDIT_RECTS.len() - 1];
+        assert!(last_y + last_h <= 810.0);
+        assert!(SANDBOX_TAB_AUDIT_RECTS.contains(&(1266.0, 628.0, 342.0, 50.0)));
     }
 }

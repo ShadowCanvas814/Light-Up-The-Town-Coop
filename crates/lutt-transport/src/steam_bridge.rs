@@ -432,7 +432,7 @@ impl SteamBridge {
         Ok(())
     }
 
-    /// Searches Worldwide Steam lobbies matching `lutt_proto == "1"` and normalized 6-char `lutt_join_code`.
+    /// Searches Worldwide Steam lobbies matching `lutt_proto == "2"` and normalized 6-char `lutt_join_code`.
     pub fn find_lobby_by_code(&mut self, code: &str) -> Result<(), TransportError> {
         let norm = normalize_join_code(code)
             .ok_or_else(|| TransportError::InvalidJoinCode(code.to_string()))?;
@@ -473,7 +473,7 @@ impl SteamBridge {
         Ok(())
     }
 
-    /// Queries up to 50 Worldwide public lobbies matching `lutt_proto == "1"`.
+    /// Queries up to 50 Worldwide public lobbies matching `lutt_proto == "2"`.
     pub fn request_public_lobbies(&mut self) -> Result<(), TransportError> {
         let api = self.api.as_ref().ok_or(TransportError::SteamUnavailable)?;
         let mm = unsafe { (api.SteamMatchmaking_v009)() };

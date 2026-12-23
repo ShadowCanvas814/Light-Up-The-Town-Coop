@@ -1,6 +1,6 @@
 [package]
 name = "lutt-transport"
-version = "1.0.1"
+version = "1.1.0"
 edition = "2021"
 description = "Transport abstraction, Steamworks v157 SDR FFI, and pure-Rust LAN/Direct-IP UDP transport for LUTT-Coop"
 

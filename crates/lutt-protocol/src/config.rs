@@ -6,7 +6,7 @@
 //! - Controls: `Platform=Auto`, `NintendoSwapAB=Off`, 4-way Look Invert=`Off`,
 //!   Toggles=`Hold/Off`, `ScissorHoldSec=0.50` (clamped `0.15..=1.0`).
 
-use crate::messages::{CutsceneSkipMode, LobbyPrivacy, TravelMode};
+use crate::messages::{CutsceneSkipMode, FlightMode, LobbyPrivacy, TravelMode};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -29,6 +29,8 @@ pub struct CoopConfig {
     pub lan_port: u16,
     pub lan_beacon_port: u16,
     pub active_coop_slot: Option<String>,
+    #[serde(default)]
+    pub flight_mode: FlightMode,
 }
 
 impl Default for CoopConfig {
@@ -45,6 +47,7 @@ impl Default for CoopConfig {
             lan_port: DEFAULT_LAN_PORT,
             lan_beacon_port: DEFAULT_LAN_BEACON_PORT,
             active_coop_slot: None,
+            flight_mode: FlightMode::Off,
         }
     }
 }

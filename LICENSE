@@ -1,0 +1,32 @@
+LUTT-Coop Source-Available License
+Copyright (c) 2026 the-pravus
+
+All rights reserved, with the personal-use permissions below.
+
+This repository is public so anyone can read the code, verify how it works for
+security, and compile personal builds locally for their own copy of Light Up The
+Town.
+
+What you are welcome to do:
+- Read and inspect the source code.
+- Compile personal builds locally for your own use.
+- Share feedback, report bugs, or link friends to the official GitHub repository
+  and releases.
+
+What requires permission:
+- Please do not redistribute the source code or re-upload compiled builds (such
+  as winhttp.dll, LUTT-Coop-Setup.exe, or release archives) elsewhere without
+  asking first.
+- Please do not publish or distribute modified versions or forks of this mod
+  without prior written permission from the author.
+- Please do not use this project commercially without permission.
+
+If you would like permission to mirror, fork, or build on top of this project,
+please reach out to the-pravus through the official GitHub repository.
+
+This mod is provided "as is", without any warranty or guarantee. You use it at
+your own risk, and the author is not liable for any issues or losses related to
+using it.
+
+LUTT-Coop is an unofficial, fan-made mod for Light Up The Town and is not
+affiliated with, endorsed by, or sponsored by Meadow Studios.

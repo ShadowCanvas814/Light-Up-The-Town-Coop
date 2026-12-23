@@ -840,6 +840,7 @@ impl BotClient {
             vel: [0, 0, 0],
             flags,
             aim_pitch_i8: 0,
+            flight_sparkle: 0,
         };
         let _ = self
             .transport
@@ -1113,6 +1114,7 @@ impl BotClient {
             vel: vel_f32_to_i16(vel),
             flags,
             aim_pitch_i8: 12,
+            flight_sparkle: 0,
         };
         let _ = self
             .transport

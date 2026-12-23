@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/media/header_christmas_lights.gif" alt="Light Up The Town Co-op and Controls Mod (v1.0.1)" width="100%">
+  <img src="docs/media/header_christmas_lights.gif" alt="Light Up The Town Co-op and Controls Mod (v1.1.0)" width="100%">
 </p>
 
 <p align="center">
@@ -17,7 +17,8 @@
   <a href="#controls-remapper-and-accessibility"><strong>Controls Remapper</strong></a> &bull;
   <a href="#display-and-hidpi-support"><strong>4K &amp; Ultrawide</strong></a> &bull;
   <a href="#troubleshooting-and-faq"><strong>FAQ</strong></a> &bull;
-  <a href="#building-from-source"><strong>Build</strong></a>
+  <a href="#building-from-source"><strong>Build</strong></a> &bull;
+  <a href="#license"><strong>License</strong></a>
 </p>
 
 <p align="center">
@@ -26,9 +27,9 @@
 
 ## Cozy Holiday Decorating With Friends
 
-**LUTT-Coop (`v1.0.1`)** adds 2-8 player online and LAN co-op (default 4 players), a Host &amp; Moderator Sandbox menu, and a full in-game Controls Remapper to *Light Up The Town* (`v1.2.1`, Steam AppID `3419910`, BuildID `27616768`, compatible with `v1.2.0` BuildID `27239059`, Unreal Engine `5.4.4-35576357`).
+**LUTT-Coop (`v1.1.0`)** adds 2-8 player online and LAN co-op (default 4 players), a Host &amp; Moderator Sandbox menu, optional per-player Starlight Flight, and a full in-game Controls Remapper to *Light Up The Town* (`v1.2.1`, Steam AppID `3419910`, BuildID `27616768`, compatible with `v1.2.0` BuildID `27239059`, Unreal Engine `5.4.4-35576357`).
 
-Drop in `winhttp.dll` (or run the small Windows installer), invite friends through Steam or over LAN, and start stringing lights around Bellflower together. You can watch friends throw light strands across roofs with synced cable physics, hang out in the same neighborhood or split up across all 21 town areas, change outfits and custom colors, switch the town's time of day between Day, Evening, Night, and Snowy, vote to skip cutscenes, and rebind all 134 game actions right inside the Options menu.
+Drop in `winhttp.dll` (or run the small Windows installer), invite friends through Steam or over LAN, and start stringing lights around Bellflower together. You can watch friends throw light strands across roofs with synced cable physics, arc props and ornaments through the air, hold glowing off-hand bulbs while stringing lights, hang out in the same neighborhood or split up across all 21 town areas, change outfits and custom colors, switch the town's time of day between Day, Evening, Night, and Snowy, vote to skip cutscenes, fly with your own optional Gold, Silver, or RGB sparkle trail, and rebind all 134 game actions right inside the Options menu.
 
 <p align="center">
   <img src="docs/media/showcase_coop_gameplay.webp" alt="Four friends decorating Bellflower Elementary School at night under the Aurora Borealis with multicolor, neon, icy blue, and warm white string lights" width="960">
@@ -50,7 +51,7 @@ Drop in `winhttp.dll` (or run the small Windows installer), invite friends throu
 
 ## Quick Install
 
-Grab the latest files from the [**v1.0.1 Release**](https://github.com/the-pravus/Light-Up-The-Town-Coop/releases/tag/v1.0.1) page. `v1.0.1` is co-op compatible with `v1.0.0`.
+Grab the latest files from the [**v1.1.0 Release**](https://github.com/the-pravus/Light-Up-The-Town-Coop/releases/tag/v1.1.0) page. `v1.1.0` uses co-op protocol `v2`, so everyone in your lobby needs to update to `v1.1.0` to play together.
 
 ### Option 1: Windows Installer (`LUTT-Coop-Setup.exe`)
 
@@ -84,11 +85,11 @@ LUTT-Coop-Setup.exe --uninstall --silent
 
 </details>
 
-### Option 2: Drag-and-Drop ZIP (`LUTT-Coop-v1.0.1.zip`)
+### Option 2: Drag-and-Drop ZIP (`LUTT-Coop-v1.1.0.zip`)
 
 1. Close **Light Up The Town**.
 2. Open your Steam install folder (usually `C:\Program Files (x86)\Steam\steamapps\common\Light Up The Town\`).
-3. Extract `LUTT-Coop-v1.0.1.zip` into that folder so `winhttp.dll` sits right next to `LightUpTheTown-Win64-Shipping.exe`:
+3. Extract `LUTT-Coop-v1.1.0.zip` into that folder so `winhttp.dll` sits right next to `LightUpTheTown-Win64-Shipping.exe`:
    ```text
    Light Up The Town\
      └── LightUpTheTown\
@@ -101,7 +102,7 @@ LUTT-Coop-Setup.exe --uninstall --silent
 
 ### Option 3: Steam Deck &amp; Linux (Proton)
 
-1. Extract `LUTT-Coop-v1.0.1.zip` into your **Light Up The Town** install directory using the same folder layout (`LightUpTheTown/Binaries/Win64/winhttp.dll`).
+1. Extract `LUTT-Coop-v1.1.0.zip` into your **Light Up The Town** install directory using the same folder layout (`LightUpTheTown/Binaries/Win64/winhttp.dll`).
 2. In Steam, open **Light Up The Town &rarr; Properties &rarr; General &rarr; Launch Options** and add:
    ```bash
    WINEDLLOVERRIDES="winhttp=n,b" %COMMAND%
@@ -148,9 +149,9 @@ Click **Multiplayer** right from the **Title Screen** (styled to match the game'
 Open **Pause &rarr; Co-op** while in-game to manage your room without dropping back to the title screen:
 
 - **`SESSION`:** View or copy the 6-character Room Code or LAN address, open the Steam Invite Overlay, check connection status, or leave the session.
-- **`SETTINGS`:** Change live room options on the fly: **Max Players (`2-8`, default `4`)**, **Travel Mode (`Free Roam` / `Follow Host`)**, **Cutscene Skip Mode (`Unanimous` / `Majority` / `Host Only` / `Anyone`)**, **Head-Bounce (`On`/`Off`)**, **Nametags (`On`/`Off`)**, and **Allow Drop-In (`On`/`Off`)**.
+- **`SETTINGS`:** Change live room options on the fly: **Max Players (`2-8`, default `4`)**, **Travel Mode (`Free Roam` / `Follow Host`)**, **Cutscene Skip Mode (`Unanimous` / `Majority` / `Host Only` / `Anyone`)**, **Head-Bounce (`On`/`Off`)**, **Nametags (`On`/`Off`, local)**, **Starlight Flight (`OFF` / `GOLD` / `SILVER` / `RGB` / `PLAIN`, local)**, and **Allow Drop-In (`On`/`Off`)**.
 - **`PLAYERS`:** See which neighborhood each friend is decorating, **Warp to Player** in one click, and grant or revoke co-op moderator access per player (**`MOD: OFF` / `MOD: ON`**).
-- **`SANDBOX`:** Visible to the Host (and anyone granted **`MOD: ON`**) for creative co-op tools and Time of Day controls.
+- **`SANDBOX`:** Visible to the Host (and anyone granted **`MOD: ON`**) for creative co-op tools and Time of Day controls, plus a quick mirror of your personal **Starlight Flight** toggle.
 
 <table>
   <tr>
@@ -196,6 +197,7 @@ If your group wants to jump straight into a creative decorating hangout without 
 | **Group Teleport** | **`Summon All Players`** | Brings every connected player straight to your current neighborhood and position. |
 | **Catalog Unlocks** | **`Unlock All 66 Decorations`**, **`Unlock All 36 Outfits`**, **`Unlock All Towns`** | Unlocks every decoration style (including `v1.2.1` Gold Tinsel and seasonal `ValentinesLunar` items), all 36 wearable outfits, or all 21 town areas for the whole party and refreshes palettes in place. |
 | **Sandbox Rules** | **`Free Shopping` (`ON`/`OFF`)**, **`Unlimited Lights` (`ON`/`OFF`)**, **`Walk Speed` (`1.0x` / `1.5x` / `2.0x`)** | Synced room rules: free shop items, extended throw range and unlimited light placement, and party walk speed presets. |
+| **Starlight Flight (Personal)** | **`Flight: OFF / GOLD / SILVER / RGB / PLAIN`** (in `SETTINGS` and `SANDBOX`) | Personal per-player toggle saved to `config.toml` so Hosts, Guests, and solo players can each choose their own trail independently. Double-tap `Space` or press `F` on KB+M (`Shift` to boost, `Space` up, `Ctrl`/`C` down), or double-tap `A` on controller (`L3` to boost, `A` up, `B`/`R3` down). `GOLD`, `SILVER`, and `RGB` add soft 4-point star sparkles that sync to other players; `PLAIN` flies with no trail. |
 | **Time of Day** | **`AUTO`**, **`DAY`**, **`EVENING`**, **`NIGHT`**, **`SNOWY`** | Swaps the town's native sky and lighting sublevels for everyone without losing placed decorations, carries across neighborhood travel (and applies for late-joiners), and returns to default lighting (`Auto`) when leaving co-op. |
 
 <p align="center">
@@ -231,11 +233,11 @@ Gameplay synchronization runs directly inside `winhttp.dll` with weak-pointer gu
 
 | System | Details |
 |---|---|
-| **Remote Players &amp; Animations** | Up to **8 players** with smooth movement interpolation (30-240 Hz), all **10 `AnimBP_Holiday`** animation montages (including throwing animations), and DPI-scaled colored nametags that hide behind pause and modal screens. |
+| **Remote Players &amp; Animations** | Up to **8 players** with smooth movement interpolation (30-240 Hz), all **10 `AnimBP_Holiday`** animation montages (including throwing animations), personal Starlight Flight banking tilt and soft `Gold`, `Silver`, or `RGB` sparkle trails, and DPI-scaled colored nametags that hide behind pause and modal screens. |
 | **Multiplayer Cable Physics** | Synced UE5 Verlet cable physics for all 2-8 players: watch friends throw light strands, carry live sagging and swaying glowing tethers, snap second-throw whips, and let cables swing and settle naturally after landing. |
 | **All 36 Outfits &amp; Custom Colors** | Full sync of all **36 outfits** across **Body, Neck, and Head** slots along with custom **RGB color palettes** and automatic held-item re-attachment after changing coats. |
-| **Held Items, Bikes &amp; Bounce Pads** | All **66 held items** render on remote players with matching hand scale, material overrides, and dynamic snow-illuminating `PointLight` glow on emissive lights and props, plus rideable **`BP_Bike2`** bikes, shared **Bounce Pads**, and toggleable **Head-Bounce** off friends. |
-| **All 66 Decorations + Safe Undo** | Every **`DS_*` decoration** (22 cables/string lights/neon ropes/tinsel/gold tinsel/garland, 8 ornaments, and 36 props including `ValentinesLunar` items) syncs with exact scale, variant, and attachment hierarchy. Cross-player Undo protection prevents one player's Undo from removing someone else's decorations. |
+| **Held Items, Bikes &amp; Bounce Pads** | All **66 held items** render on remote players with matching hand scale, material overrides, off-hand bulb previews when holding string lights or neon ropes, and dynamic snow-illuminating `PointLight` glow on emissive lights and props, plus rideable **`BP_Bike2`** bikes, shared **Bounce Pads**, and toggleable **Head-Bounce** off friends. |
+| **All 66 Decorations + Safe Undo** | Every **`DS_*` decoration** (22 cables/string lights/neon ropes/tinsel/gold tinsel/garland, 8 ornaments, and 36 props including `ValentinesLunar` items) syncs with exact scale, variant, mid-air prop and ornament throw arcs, and attachment hierarchy. Cross-player Undo protection prevents one player's Undo from removing someone else's decorations. |
 | **Shared Economy, 5 Shops &amp; CheerMeter** | Conflict-free shared coin ledger, Host-synced unlocks across all **5 shops** (*Antiques*, *Bakery*, *Bellflower Hardware*, *Clothing*, *Flowers*) with live palette refresh and unlock notifications, Host-synced **`CheerMeter`** progress, Pause Sandbox controls, and synced **Time of Day**. |
 | **21-Area Split-Map Exploration** | Explore and decorate all **21 locations** independently in **`Free Roam`** or move together in **`Follow Host`**, warp straight to friends or summon the whole group, receive compressed zone snapshots when arriving or reconnecting, plus synced **`TutHome` / Chuck / Garage** progression and spatial NPC dialogue relay. |
 | **Story Cutscenes &amp; Vote-to-Skip** | Synced story sequences and Bink movies with a Night-Sky **Vote-to-Skip** pill supporting **`Unanimous`**, **`Majority`**, **`Host Only`**, and **`Anyone`** modes, mid-cutscene skip support, and disconnect-safe vote updates so nobody gets stuck. |
@@ -332,11 +334,11 @@ All mod menus, controller diagrams, Pause tabs, Vote-to-Skip overlays, and namet
 - **How can I verify my download?**
   Check your files against `SHA256SUMS.txt` from the release page:
   ```powershell
-  Get-FileHash LUTT-Coop-Setup.exe, LUTT-Coop-v1.0.1.zip -Algorithm SHA256
+  Get-FileHash LUTT-Coop-Setup.exe, LUTT-Coop-v1.1.0.zip -Algorithm SHA256
   ```
 - **Why did Windows Defender or my antivirus flag `LUTT-Coop-Setup.exe` or `winhttp.dll`?**
-  This is a common false positive for new open-source game mods. Neither file is signed with a paid Windows code-signing certificate, and the mod uses a `winhttp.dll` proxy that hooks into Unreal Engine in memory (the same method used by mods like UE4SS and ReShade). Antivirus heuristics often flag brand-new unsigned DLL proxies and self-extracting installers until they build up reputation.
-  - **Use the manual zip if the installer triggers SmartScreen:** `LUTT-Coop-v1.0.1.zip` only contains `winhttp.dll` and `README.txt`, with no `.exe` installer involved.
+  This is a common false positive for new source-available game mods. Neither file is signed with a paid Windows code-signing certificate, and the mod uses a `winhttp.dll` proxy that hooks into Unreal Engine in memory (the same method used by mods like UE4SS and ReShade). Antivirus heuristics often flag brand-new unsigned DLL proxies and self-extracting installers until they build up reputation.
+  - **Use the manual zip if the installer triggers SmartScreen:** `LUTT-Coop-v1.1.0.zip` only contains `winhttp.dll` and `README.txt`, with no `.exe` installer involved.
   - **Check the public GitHub Actions builds:** Every push to `main` is compiled and tested automatically on GitHub's public Windows runners under the [**Actions**](https://github.com/the-pravus/Light-Up-The-Town-Coop/actions/workflows/build.yml) tab, with GitHub build provenance attestations attached to the build artifacts.
   - **Inspect or compile it yourself:** All source code is right here in this repository and builds locally with `cargo build --release` (see [Building from Source](#building-from-source)).
   - **Verify file hashes:** Compare your download against `SHA256SUMS.txt` on the release page.
@@ -398,8 +400,8 @@ powershell -ExecutionPolicy Bypass -File scripts/deploy_dev.ps1
 
 `scripts/package_release.ps1` outputs three files into `dist/`:
 - `dist/LUTT-Coop-Setup.exe`: offline GUI + CLI installer with `winhttp.dll` embedded
-- `dist/LUTT-Coop-v1.0.1.zip`: drag-and-drop archive (`LightUpTheTown/Binaries/Win64/winhttp.dll` + `README.txt`)
-- `dist/SHA256SUMS.txt`: lowercase SHA-256 checksums for `LUTT-Coop-v1.0.1.zip`, `LUTT-Coop-Setup.exe`, and `winhttp.dll`
+- `dist/LUTT-Coop-v1.1.0.zip`: drag-and-drop archive (`LightUpTheTown/Binaries/Win64/winhttp.dll` + `README.txt`)
+- `dist/SHA256SUMS.txt`: lowercase SHA-256 checksums for `LUTT-Coop-v1.1.0.zip`, `LUTT-Coop-Setup.exe`, and `winhttp.dll`
 
 <p align="center">
   <img src="docs/media/divider_lights.gif" alt="" width="100%">
@@ -408,6 +410,10 @@ powershell -ExecutionPolicy Bypass -File scripts/deploy_dev.ps1
 ## Credits &amp; Disclaimer
 
 LUTT-Coop is an unofficial, fan-made community mod and is not affiliated with or endorsed by **Meadow Studios**. Huge thanks to **Meadow Studios** for creating *Light Up The Town*. Please support the game on Steam!
+
+## License
+
+LUTT-Coop is source-available: you are welcome to read the code, check it for security, and compile personal builds locally, while redistribution, re-uploads, and modified forks require permission. See [LICENSE](LICENSE) for the full terms.
 
 <p align="center">
   <sub>Happy decorating!</sub>

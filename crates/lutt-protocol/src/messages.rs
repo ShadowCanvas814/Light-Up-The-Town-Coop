@@ -163,6 +163,103 @@ impl SessionConfig {
     }
 }
 
+/// Per-player local Starlight Flight setting persisted in `config.toml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum FlightMode {
+    Off,
+    Gold,
+    Silver,
+    Rgb,
+    Plain,
+}
+
+impl Default for FlightMode {
+    fn default() -> Self {
+        Self::Off
+    }
+}
+
+impl FlightMode {
+    pub const ALL: [Self; 5] = [Self::Off, Self::Gold, Self::Silver, Self::Rgb, Self::Plain];
+
+    #[inline]
+    pub const fn is_enabled(self) -> bool {
+        !matches!(self, Self::Off)
+    }
+
+    #[inline]
+    pub const fn has_sparkles(self) -> bool {
+        matches!(self, Self::Gold | Self::Silver | Self::Rgb)
+    }
+
+    /// Encodes sparkle style into `PlayerPose::flight_sparkle` (`0`=Plain/Off, `1`=Gold, `2`=Silver, `3`=Rgb).
+    #[inline]
+    pub const fn to_pose_sparkle_u8(self) -> u8 {
+        match self {
+            Self::Gold => 1,
+            Self::Silver => 2,
+            Self::Rgb => 3,
+            Self::Off | Self::Plain => 0,
+        }
+    }
+
+    /// Decodes `PlayerPose::flight_sparkle` into its matching trail mode.
+    #[inline]
+    pub const fn from_pose_sparkle_u8(code: u8) -> Self {
+        match code {
+            1 => Self::Gold,
+            2 => Self::Silver,
+            3 => Self::Rgb,
+            _ => Self::Plain,
+        }
+    }
+
+    /// Cycles `Off -> Gold -> Silver -> Rgb -> Plain -> Off`.
+    #[inline]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Off => Self::Gold,
+            Self::Gold => Self::Silver,
+            Self::Silver => Self::Rgb,
+            Self::Rgb => Self::Plain,
+            Self::Plain => Self::Off,
+        }
+    }
+
+    #[inline]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Off => "OFF",
+            Self::Gold => "GOLD",
+            Self::Silver => "SILVER",
+            Self::Rgb => "RGB",
+            Self::Plain => "PLAIN",
+        }
+    }
+
+    #[inline]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Gold => "gold",
+            Self::Silver => "silver",
+            Self::Rgb => "rgb",
+            Self::Plain => "plain",
+        }
+    }
+
+    pub fn parse_str(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "off" | "disabled" | "false" | "0" => Some(Self::Off),
+            "gold" | "on" | "true" | "warm" | "amber" | "1" => Some(Self::Gold),
+            "silver" | "ice" | "frost" | "2" => Some(Self::Silver),
+            "rgb" | "rainbow" | "chromatic" | "3" => Some(Self::Rgb),
+            "plain" | "none" | "clean" | "no_sparkles" | "nosparkles" | "4" => Some(Self::Plain),
+            _ => None,
+        }
+    }
+}
+
 /// Host- and moderator-authorized co-op sandbox action requested via `NetMessage::CheatActionReq`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CheatAction {
@@ -203,6 +300,8 @@ pub mod pose_flags {
     pub const IS_SCISSOR_MODE: u8 = 1 << 3;
     pub const IS_AIMING: u8 = 1 << 4;
     pub const IS_HIDDEN_IN_SCENE: u8 = 1 << 5;
+    pub const IS_FLYING: u8 = 1 << 6;
+    pub const IS_FLIGHT_BOOST: u8 = 1 << 7;
 }
 
 /// 20-30 Hz character transform/velocity/AnimBP snapshot (Ch 2 unreliable).
@@ -215,6 +314,7 @@ pub struct PlayerPose {
     pub vel: [i16; 3],
     pub flags: u8,
     pub aim_pitch_i8: i8,
+    pub flight_sparkle: u8,
 }
 
 /// Verified `AnimBP_Holiday` montages replicated on trigger.

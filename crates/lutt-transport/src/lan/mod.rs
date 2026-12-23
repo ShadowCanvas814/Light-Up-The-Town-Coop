@@ -1332,6 +1332,7 @@ mod tests {
                 vel: [0; 3],
                 flags: 0,
                 aim_pitch_i8: 0,
+                flight_sparkle: 0,
             }))
             .unwrap();
             frames.into_iter().next().unwrap()

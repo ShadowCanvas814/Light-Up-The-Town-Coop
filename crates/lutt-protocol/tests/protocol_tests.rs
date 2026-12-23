@@ -55,6 +55,7 @@ fn wire_framing_channels_chunking_and_beacon() {
         vel: [300, -10, 0],
         flags: pose_flags::IS_SPRINTING | pose_flags::IS_IN_BIKE,
         aim_pitch_i8: -12,
+        flight_sparkle: FlightMode::Gold.to_pose_sparkle_u8(),
     });
     let (ch, bytes) = encode_message(&msg).expect("encode");
     assert_eq!(ch, Channel::UnreliableNoDelay);
@@ -590,6 +591,7 @@ fn sandbox_and_tether_messages_wire_roundtrip_channels_and_unique_ids() {
             vel: [0; 3],
             flags: 0,
             aim_pitch_i8: 0,
+            flight_sparkle: 0,
         }),
         NetMessage::PlayerAnimEvent {
             peer_id: 0,
@@ -710,6 +712,41 @@ fn session_config_sandbox_defaults_and_clamping_helpers() {
     let cfg = SessionConfig::default();
     assert!(!cfg.free_shopping);
     assert!(!cfg.unlimited_lights);
+    assert_eq!(PROTOCOL_VERSION, 2);
+    assert_eq!(pose_flags::IS_FLYING, 1 << 6);
+    assert_eq!(pose_flags::IS_FLIGHT_BOOST, 1 << 7);
+    assert_eq!(pose_flags::IS_FLYING & pose_flags::IS_HIDDEN_IN_SCENE, 0);
+    assert_eq!(pose_flags::IS_FLYING & pose_flags::IS_FLIGHT_BOOST, 0);
+    assert_eq!(CoopConfig::default().flight_mode, FlightMode::Off);
+    let partial_coop = CoopConfig::from_toml_str("max_players = 5\n").expect("coop serde default");
+    assert_eq!(partial_coop.flight_mode, FlightMode::Off);
+    assert!(!FlightMode::Off.is_enabled());
+    assert!(!FlightMode::Off.has_sparkles());
+    assert!(FlightMode::Plain.is_enabled());
+    assert!(!FlightMode::Plain.has_sparkles());
+    assert_eq!(FlightMode::Plain.to_pose_sparkle_u8(), 0);
+    assert_eq!(FlightMode::Gold.to_pose_sparkle_u8(), 1);
+    assert_eq!(FlightMode::Silver.to_pose_sparkle_u8(), 2);
+    assert_eq!(FlightMode::Rgb.to_pose_sparkle_u8(), 3);
+    assert_eq!(FlightMode::from_pose_sparkle_u8(0), FlightMode::Plain);
+    assert_eq!(FlightMode::from_pose_sparkle_u8(1), FlightMode::Gold);
+    assert_eq!(FlightMode::from_pose_sparkle_u8(2), FlightMode::Silver);
+    assert_eq!(FlightMode::from_pose_sparkle_u8(3), FlightMode::Rgb);
+    assert_eq!(FlightMode::from_pose_sparkle_u8(99), FlightMode::Plain);
+    assert_eq!(FlightMode::Off.next(), FlightMode::Gold);
+    assert_eq!(FlightMode::Gold.next(), FlightMode::Silver);
+    assert_eq!(FlightMode::Silver.next(), FlightMode::Rgb);
+    assert_eq!(FlightMode::Rgb.next(), FlightMode::Plain);
+    assert_eq!(FlightMode::Plain.next(), FlightMode::Off);
+    for m in FlightMode::ALL {
+        assert_eq!(FlightMode::parse_str(m.as_str()), Some(m));
+        assert_eq!(FlightMode::parse_str(m.label()), Some(m));
+    }
+    assert_eq!(FlightMode::parse_str("invalid"), None);
+    let mut coop_cfg = CoopConfig::default();
+    coop_cfg.flight_mode = FlightMode::Silver;
+    let coop_toml = coop_cfg.to_toml_string().expect("coop toml");
+    assert_eq!(CoopConfig::from_toml_str(&coop_toml).unwrap().flight_mode, FlightMode::Silver);
     assert_eq!(cfg.move_speed_pct, MIN_MOVE_SPEED_PCT);
     assert_eq!(cfg.sanitized_move_speed_pct(), 100);
 

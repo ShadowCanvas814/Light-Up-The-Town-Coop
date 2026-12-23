@@ -490,6 +490,7 @@ pub enum CoopWidgetRole {
     PauseCycleSkipMode,
     PauseToggleHeadBounce,
     PauseToggleNametags,
+    PauseCycleFlightMode,
     PauseToggleDropIn,
     PauseToggleMod(PeerId),
     PauseKickPeer(PeerId),
@@ -562,6 +563,7 @@ impl CoopWidgetRole {
                 | Self::PauseCycleSkipMode
                 | Self::PauseToggleHeadBounce
                 | Self::PauseToggleNametags
+                | Self::PauseCycleFlightMode
                 | Self::PauseToggleDropIn
                 | Self::PauseToggleMod(_)
                 | Self::PauseKickPeer(_)

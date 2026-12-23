@@ -161,6 +161,7 @@ fn loopback_2_peers_handshake_channels_chunked_blob_ping_shutdown() {
         vel: [10, -20, 5],
         flags: 0b0000_0010,
         aim_pitch_i8: -12,
+        flight_sparkle: 0,
     });
     let big_blob = pseudo_random_bytes(192 * 1024, 0xCAFE_BABE_1234_5678);
     let big_msg = NetMessage::SaveBundleChunk {
@@ -417,6 +418,7 @@ fn loopback_8_peers_max_capacity_chunked_broadcast_and_reject_9th() {
             vel: [0, 0, 0],
             flags: 0,
             aim_pitch_i8: 0,
+            flight_sparkle: 0,
         });
         c.send_message(HOST_PEER_ID, &vote).unwrap();
         c.send_message(HOST_PEER_ID, &pose).unwrap();

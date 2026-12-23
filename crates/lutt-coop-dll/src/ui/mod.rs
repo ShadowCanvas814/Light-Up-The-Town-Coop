@@ -17,7 +17,7 @@ use std::sync::{Mutex, OnceLock};
 
 use lutt_protocol::config::{CoopConfig, DEFAULT_LAN_PORT};
 use lutt_protocol::messages::{
-    CheatAction, CutsceneSkipMode, LobbyPrivacy, NetMessage, PeerInfo, PeerLoadState,
+    CheatAction, CutsceneSkipMode, FlightMode, LobbyPrivacy, NetMessage, PeerInfo, PeerLoadState,
     SessionConfig, TimeOfDayPreset, TravelMode,
 };
 use lutt_protocol::{clamp_move_speed_pct, PeerId, HOST_PEER_ID, MIN_MOVE_SPEED_PCT};
@@ -194,6 +194,9 @@ fn role_matches_click_query(role: &CoopWidgetRole, query: &str, arg: Option<&str
         "pause_toggle_warp" => matches!(role, CoopWidgetRole::PauseToggleWarp),
         "pause_toggle_head_bounce" => matches!(role, CoopWidgetRole::PauseToggleHeadBounce),
         "pause_toggle_nametags" => matches!(role, CoopWidgetRole::PauseToggleNametags),
+        "pause_flight" | "settings_flight" | "sandbox_flight" | "pause_cycle_flight_mode" => {
+            matches!(role, CoopWidgetRole::PauseCycleFlightMode)
+        }
         "pause_toggle_drop_in" => matches!(role, CoopWidgetRole::PauseToggleDropIn),
         "pause_toggle_mod" => match (role, arg) {
             (CoopWidgetRole::PauseToggleMod(pid), Some(a)) => pid.to_string() == a,
@@ -430,7 +433,40 @@ pub struct CoopConfigPatch {
     pub cutscene_skip_mode: Option<CutsceneSkipMode>,
     pub head_bounce: Option<bool>,
     pub nametags: Option<bool>,
+    pub flight_mode: Option<FlightMode>,
     pub allow_drop_in: Option<bool>,
+}
+
+/// Formats the short Night-Sky toast shown when cycling personal Starlight Flight mode.
+pub fn format_flight_mode_toast(mode: FlightMode) -> String {
+    match mode {
+        FlightMode::Off => "Starlight Flight: OFF".to_string(),
+        FlightMode::Gold => "Starlight Flight: GOLD (Double-tap Space/A or F to fly)".to_string(),
+        FlightMode::Silver => "Starlight Flight: SILVER (Double-tap Space/A or F to fly)".to_string(),
+        FlightMode::Rgb => "Starlight Flight: RGB (Double-tap Space/A or F to fly)".to_string(),
+        FlightMode::Plain => "Starlight Flight: PLAIN (Double-tap Space/A or F to fly)".to_string(),
+    }
+}
+
+fn format_flight_state_json(mode: FlightMode, toggled_enabled: Option<bool>) -> String {
+    let (is_flying, is_boosting, active_local_sparkles) = sync::local_flight_stats();
+    match toggled_enabled {
+        Some(enabled) => format!(
+            r#"{{"flight_mode":"{}","enabled":{},"is_flying":{},"is_boosting":{},"active_local_sparkles":{}}}"#,
+            mode.as_str(),
+            enabled,
+            is_flying,
+            is_boosting,
+            active_local_sparkles
+        ),
+        None => format!(
+            r#"{{"flight_mode":"{}","is_flying":{},"is_boosting":{},"active_local_sparkles":{}}}"#,
+            mode.as_str(),
+            is_flying,
+            is_boosting,
+            active_local_sparkles
+        ),
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -3252,6 +3288,24 @@ impl CoopUiState {
                 self.persist_config();
                 self.mark_modals_dirty();
             }
+            CoopWidgetRole::PauseCycleFlightMode => {
+                Self::play_sfx(g, SFX_CLICK);
+                let next = self.config.flight_mode.next();
+                self.config.flight_mode = next;
+                self.persist_config();
+                sync::set_local_flight_mode(next);
+                let msg = format_flight_mode_toast(next);
+                self.status_banner = msg.clone();
+                self.toasts.push(
+                    msg,
+                    if next.is_enabled() {
+                        ToastKind::Success
+                    } else {
+                        ToastKind::Info
+                    },
+                );
+                self.mark_modals_dirty();
+            }
             CoopWidgetRole::PauseToggleDropIn => {
                 Self::play_sfx(g, SFX_CLICK);
                 self.config.allow_drop_in = !self.config.allow_drop_in;
@@ -3514,6 +3568,7 @@ pub fn init(globals: &'static EngineGlobals, coop_mod_dir: &Path) -> Result<(), 
     if let Ok(mut st) = state_lock().lock() {
         st.config_path = Some(cfg_path.clone());
         st.config = cfg.clone();
+        sync::set_local_flight_mode(cfg.flight_mode);
         st.lan_port_input = cfg.lan_port.to_string();
         st.selected_slot_id = cfg.active_coop_slot.clone();
         let _ = st.cutscene_vote.set_mode(cfg.cutscene_skip_mode);
@@ -4438,6 +4493,20 @@ pub fn rpc_set_coop_config(patch: CoopConfigPatch) -> Result<String, String> {
         if let Some(v) = patch.nametags {
             st.config.nametags = v;
         }
+        if let Some(v) = patch.flight_mode {
+            st.config.flight_mode = v;
+            sync::set_local_flight_mode(v);
+            let msg = format_flight_mode_toast(v);
+            st.status_banner = msg.clone();
+            st.toasts.push(
+                msg,
+                if v.is_enabled() {
+                    ToastKind::Success
+                } else {
+                    ToastKind::Info
+                },
+            );
+        }
         if let Some(v) = patch.allow_drop_in {
             st.config.allow_drop_in = v;
         }
@@ -4446,6 +4515,41 @@ pub fn rpc_set_coop_config(patch: CoopConfigPatch) -> Result<String, String> {
     }
     wait_for_coop_ui_barrier(gen);
     Ok(snapshot_coop_status_json())
+}
+
+/// Sets this player's personal Starlight Flight mode locally (Host, Guest, or Solo),
+/// persists it to `config.toml`, updates the flight controller, and shows a Night-Sky toast.
+pub fn rpc_set_flight_mode(mode: FlightMode) -> Result<String, String> {
+    let gen = COOP_CMD_GEN.fetch_add(1, Ordering::AcqRel) + 1;
+    {
+        let mut st = state_lock().lock().map_err(|_| "coop UI mutex poisoned")?;
+        st.config.flight_mode = mode;
+        st.persist_config();
+        sync::set_local_flight_mode(mode);
+        let msg = format_flight_mode_toast(mode);
+        st.status_banner = msg.clone();
+        st.toasts.push_immediate(
+            msg,
+            if mode.is_enabled() {
+                ToastKind::Success
+            } else {
+                ToastKind::Info
+            },
+        );
+        st.pending_cmds.push_back(PendingCoopCmd::RefreshModals);
+    }
+    wait_for_coop_ui_barrier(gen);
+    Ok(format_flight_state_json(mode, None))
+}
+
+/// Requests engaging, disengaging, or toggling local Starlight Flight for the active player.
+pub fn rpc_toggle_flight(enable: Option<bool>) -> Result<String, String> {
+    let enabled = sync::request_toggle_local_flight(enable);
+    let mode = {
+        let st = state_lock().lock().map_err(|_| "coop UI mutex poisoned")?;
+        st.config.flight_mode
+    };
+    Ok(format_flight_state_json(mode, Some(enabled)))
 }
 
 pub fn rpc_host_lan(
@@ -5425,12 +5529,13 @@ mod tests {
 
     #[test]
     fn role_gating_enum_spacing_and_slot_display_name_polish() {
+        let _guard = COOP_UI_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
         use crate::ui::registry::{
             format_cutscene_skip_mode, format_cutscene_skip_mode_str, format_lobby_privacy,
             format_travel_mode,
         };
 
-        assert_eq!(crate::boot::MOD_VERSION, "1.0.1");
+        assert_eq!(crate::boot::MOD_VERSION, "1.1.0");
         assert_eq!(format_lobby_privacy(LobbyPrivacy::FriendsOnly), "Friends Only");
         assert_eq!(format_lobby_privacy(LobbyPrivacy::Private), "Private");
         assert_eq!(format_lobby_privacy(LobbyPrivacy::Public), "Public");
@@ -5505,6 +5610,11 @@ mod tests {
             false,
             &CoopWidgetRole::PauseToggleNametags
         ));
+        assert!(!crate::ui::pause_config::is_guest_readonly_setting(
+            true,
+            false,
+            &CoopWidgetRole::PauseCycleFlightMode
+        ));
         let prev_tm = st.config.travel_mode;
         st.handle_widget_click(CoopWidgetRole::PauseCycleTravelMode, None);
         assert_eq!(st.config.travel_mode, prev_tm);
@@ -5512,6 +5622,20 @@ mod tests {
         let prev_nt = st.config.nametags;
         st.handle_widget_click(CoopWidgetRole::PauseToggleNametags, None);
         assert_eq!(st.config.nametags, !prev_nt);
+
+        // Starlight Flight cycles independently for Guests without host lock.
+        st.config.flight_mode = FlightMode::Off;
+        for expected in [
+            FlightMode::Gold,
+            FlightMode::Silver,
+            FlightMode::Rgb,
+            FlightMode::Plain,
+            FlightMode::Off,
+        ] {
+            st.handle_widget_click(CoopWidgetRole::PauseCycleFlightMode, None);
+            assert_eq!(st.config.flight_mode, expected);
+            assert_eq!(sync::local_flight_mode(), expected);
+        }
 
         st.handle_widget_click(CoopWidgetRole::PauseLeaveSession, None);
         assert_eq!(st.pending_confirm, Some(ConfirmPromptAction::LeaveSession));
@@ -6379,6 +6503,9 @@ mod tests {
         assert!(role_matches_click_query(&CoopWidgetRole::SandboxGrantCoins(1000), "sandbox_grant_coins", Some("1000")));
         assert!(!role_matches_click_query(&CoopWidgetRole::SandboxGrantCoins(100), "sandbox_grant_coins", Some("1000")));
         assert!(role_matches_click_query(&CoopWidgetRole::SandboxToggleUnlimitedLights, "sandbox_unlimited_lights", None));
+        assert!(role_matches_click_query(&CoopWidgetRole::PauseCycleFlightMode, "pause_flight", None));
+        assert!(role_matches_click_query(&CoopWidgetRole::PauseCycleFlightMode, "settings_flight", None));
+        assert!(role_matches_click_query(&CoopWidgetRole::PauseCycleFlightMode, "sandbox_flight", None));
         assert!(role_matches_click_query(&CoopWidgetRole::SandboxUnlockAllDecorations, "sandbox_unlock_decorations", None));
         assert!(role_matches_click_query(&CoopWidgetRole::SandboxUnlockAllOutfits, "sandbox_unlock_outfits", None));
         assert!(role_matches_click_query(

@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// Wire protocol version enforced on handshake and Steam lobby filter (`lutt_proto`).
-pub const PROTOCOL_VERSION: u16 = 1;
+pub const PROTOCOL_VERSION: u16 = 2;
 
 /// Default Steam AppID for *Light Up The Town*.
 pub const STEAM_APP_ID: u32 = 3419910;

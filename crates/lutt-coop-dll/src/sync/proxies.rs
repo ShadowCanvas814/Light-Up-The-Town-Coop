@@ -18,8 +18,12 @@ use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::OnceLock;
 
-use lutt_protocol::messages::{pose_flags, AnimMontageId, HeldItemKind, NetMessage, PlayerPose};
-use lutt_protocol::{clamp_move_speed_pct, hash_location_id, PeerId, HOST_PEER_ID};
+use lutt_protocol::messages::{
+    pose_flags, AnimMontageId, FlightMode, HeldItemKind, NetMessage, PlayerPose,
+};
+use lutt_protocol::{
+    clamp_move_speed_pct, hash_location_id, PeerId, HOST_PEER_ID, MIN_MOVE_SPEED_PCT,
+};
 use lutt_ue5::{
     find_property, fname_from_str, global_name_pool, is_in_mod_call, is_readable_range,
     resolve_property_offset, static_find_object, static_load_object, with_mod_call_guard,
@@ -30,6 +34,9 @@ use lutt_ue5::{
 use serde::Serialize;
 
 use crate::logger;
+use crate::sync::flight::{
+    self, FlightMeshBaseline, FlightSparklePool, StarlightFlightController,
+};
 use crate::sync::outfits::OutfitSyncManager;
 use crate::ui::registry::ue_ui;
 
@@ -93,6 +100,52 @@ fn effective_remote_held_pose(
             item.rel_scale,
         )
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OffhandBulbSpec {
+    None,
+    StringLight,
+    Neon,
+}
+
+/// Decides which RightHand cosmetic bulb piece accompanies a remote cable spool.
+/// Non-skeletal held lights (such as large lanterns) and non-cable items omit the off-hand piece.
+pub fn derive_offhand_bulb_spec(
+    kind: HeldItemKind,
+    is_neon: bool,
+    is_skeletal: bool,
+) -> OffhandBulbSpec {
+    if !is_skeletal {
+        return OffhandBulbSpec::None;
+    }
+    if kind == HeldItemKind::Neon || is_neon {
+        OffhandBulbSpec::Neon
+    } else if kind == HeldItemKind::StringLight {
+        OffhandBulbSpec::StringLight
+    } else {
+        OffhandBulbSpec::None
+    }
+}
+
+/// Resolves the primary HDR bulb color applied across `M_Light_VertexColor` slots on the
+/// RightHand `Light_Style1_MidPoly` mesh.
+pub fn primary_offhand_bulb_hdr_color(
+    mesh_path: Option<&str>,
+    bulb_palette: Option<&[[f32; 3]; 6]>,
+) -> [f32; 3] {
+    let pal = if let Some(p) = bulb_palette {
+        *p
+    } else {
+        derive_held_bulb_palette(
+            HeldItemKind::StringLight,
+            &[],
+            mesh_path.unwrap_or(""),
+            &[],
+        )
+        .unwrap_or(DEFAULT_STRING_LIGHT_PALETTE)
+    };
+    effective_hdr_bulb_palette(&pal)[0]
 }
 
 /// Live-verified fallback hand offset relative to capsule center when a proxy's live skeletal
@@ -187,6 +240,28 @@ pub const PATH_MAT_INVIS: &str =
     "/Engine/Engine_MI_Shaders/Instances/M_Shader_SimpleTranslucent_Invis.M_Shader_SimpleTranslucent_Invis";
 pub const PATH_MAT_LIGHT_VERTEX_COLOR: &str =
     "/Game/Meshes/Decorations/Items/Current/SkeletalMesh/Cable/StringLight/M_Light_VertexColor.M_Light_VertexColor";
+pub const PATH_OFFHAND_BULB_MESH: &str =
+    "/Game/Meshes/Decorations/Light_Style1_MidPoly.Light_Style1_MidPoly";
+pub const PATH_CABLE_START_SPHERE_MESH: &str =
+    "/Game/Blueprints/Cables/CableStartSphere.CableStartSphere";
+pub const PATH_MAT_CABLE_BASE: &str = "/Game/Meshes/Decorations/M_CableBase.M_CableBase";
+pub const HELD_OFFHAND_SOCKET: &str = "RightHand";
+pub const HELD_OFFHAND_REL_POS: [f32; 3] = [0.0, 0.0, 0.0];
+pub const HELD_OFFHAND_REL_ROT: [f32; 3] = [0.0, 0.0, 0.0];
+pub const HELD_OFFHAND_BULB_SCALE: [f32; 3] = [0.42, 0.42, 0.42];
+pub const HELD_OFFHAND_NEON_SCALE: [f32; 3] = [0.60, 0.60, 0.60];
+
+/// Returns the RightHand relative scale matching vanilla held bulb/neon dimensions.
+pub const fn offhand_bulb_rel_scale(spec: OffhandBulbSpec) -> [f32; 3] {
+    match spec {
+        OffhandBulbSpec::StringLight => HELD_OFFHAND_BULB_SCALE,
+        OffhandBulbSpec::Neon => HELD_OFFHAND_NEON_SCALE,
+        OffhandBulbSpec::None => [1.0, 1.0, 1.0],
+    }
+}
+
+const MOVE_WALKING_MODE: u8 = 1;
+const MOVE_FALLING_MODE: u8 = 3;
 pub const PATH_MAT_GARLAND: &str = "/Game/Meshes/Decorations/Garland/M_Garland.M_Garland";
 pub const PATH_MAT_TINSEL: &str =
     "/Game/Meshes/Decorations/Tinsel/M_Tinsel_Cards_Single.M_Tinsel_Cards_Single";
@@ -1905,7 +1980,14 @@ struct RemoteProxyEntry {
     voice_comp_weak: FWeakObjectPtr,
     interaction_trigger_weak: FWeakObjectPtr,
     held_actor_weak: FWeakObjectPtr,
+    held_offhand_actor_weak: FWeakObjectPtr,
+    held_offhand_kind: OffhandBulbSpec,
     held_light_actor_weak: FWeakObjectPtr,
+    flight_aura_light_weak: FWeakObjectPtr,
+    flight_sparkles: FlightSparklePool,
+    flight_sparkle: u8,
+    prev_is_flying: bool,
+    flight_mesh_baseline: Option<FlightMeshBaseline>,
     bike_actor_weak: FWeakObjectPtr,
     interp: PoseInterpBuffer,
     pos: [f32; 3],
@@ -1943,7 +2025,14 @@ impl RemoteProxyEntry {
             voice_comp_weak: FWeakObjectPtr::INVALID,
             interaction_trigger_weak: FWeakObjectPtr::INVALID,
             held_actor_weak: FWeakObjectPtr::INVALID,
+            held_offhand_actor_weak: FWeakObjectPtr::INVALID,
+            held_offhand_kind: OffhandBulbSpec::None,
             held_light_actor_weak: FWeakObjectPtr::INVALID,
+            flight_aura_light_weak: FWeakObjectPtr::INVALID,
+            flight_sparkles: FlightSparklePool::remote(),
+            flight_sparkle: 0,
+            prev_is_flying: false,
+            flight_mesh_baseline: None,
             bike_actor_weak: FWeakObjectPtr::INVALID,
             interp: PoseInterpBuffer::default(),
             pos: [0.0; 3],
@@ -1979,6 +2068,15 @@ pub struct ProxySyncManager {
     in_session: bool,
     local_peer_id: PeerId,
     head_bounce_enabled: bool,
+    local_flight_mode: FlightMode,
+    local_paused: bool,
+    local_move_speed_pct: u16,
+    flight_controller: StarlightFlightController,
+    local_flight_mesh_baseline: Option<FlightMeshBaseline>,
+    local_flight_aura_light_weak: FWeakObjectPtr,
+    local_flight_montage_weak: FWeakObjectPtr,
+    local_flight_sparkles: FlightSparklePool,
+    pending_flight_toggle: Option<bool>,
     local_zone: String,
     local_settled: bool,
     cutscene_hidden: bool,
@@ -2044,6 +2142,15 @@ impl Default for ProxySyncManager {
             in_session: false,
             local_peer_id: 0,
             head_bounce_enabled: true,
+            local_flight_mode: FlightMode::Off,
+            local_paused: false,
+            local_move_speed_pct: MIN_MOVE_SPEED_PCT,
+            flight_controller: StarlightFlightController::new(),
+            local_flight_mesh_baseline: None,
+            local_flight_aura_light_weak: FWeakObjectPtr::INVALID,
+            local_flight_montage_weak: FWeakObjectPtr::INVALID,
+            local_flight_sparkles: FlightSparklePool::local(),
+            pending_flight_toggle: None,
             local_zone: String::new(),
             local_settled: false,
             cutscene_hidden: false,
@@ -2124,9 +2231,88 @@ impl ProxySyncManager {
         count
     }
 
+    fn teardown_local_flight(&mut self, g: Option<&EngineGlobals>, for_zone_change: bool) {
+        let step = if for_zone_change {
+            self.flight_controller.on_zone_change()
+        } else {
+            self.flight_controller.on_leave_session()
+        };
+        self.pending_flight_toggle = None;
+        self.local_flags &= !(pose_flags::IS_FLYING | pose_flags::IS_FLIGHT_BOOST);
+        if let Some(g) = g {
+            let local_pawn = unsafe { resolve_local_pawn(g) }.unwrap_or(core::ptr::null_mut());
+            unsafe {
+                flight::apply_local_flight_step(
+                    g,
+                    local_pawn,
+                    &step,
+                    &mut self.local_flight_mesh_baseline,
+                    &mut self.local_flight_aura_light_weak,
+                    &mut self.local_flight_montage_weak,
+                );
+                flight::destroy_flight_aura_light(g, &mut self.local_flight_aura_light_weak);
+                self.local_flight_sparkles.destroy_all(g);
+            }
+        } else {
+            self.local_flight_mesh_baseline = None;
+            self.local_flight_montage_weak = FWeakObjectPtr::INVALID;
+            self.local_flight_sparkles.clear_sim();
+        }
+    }
+
+    pub fn set_local_flight_mode(&mut self, mode: FlightMode, g: Option<&EngineGlobals>) {
+        self.local_flight_mode = mode;
+        self.last_sent_pose = None;
+        if !mode.is_enabled() {
+            self.teardown_local_flight(g, false);
+        } else if !mode.has_sparkles() {
+            if let Some(g) = g {
+                unsafe {
+                    self.local_flight_sparkles.destroy_all(g);
+                }
+            } else {
+                self.local_flight_sparkles.clear_sim();
+            }
+        }
+    }
+
+    pub fn local_flight_mode(&self) -> FlightMode {
+        self.local_flight_mode
+    }
+
+    pub fn set_local_flight_context(&mut self, paused: bool, move_speed_pct: u16) {
+        self.local_paused = paused;
+        self.local_move_speed_pct = clamp_move_speed_pct(move_speed_pct);
+    }
+
+    pub fn request_toggle_local_flight(&mut self, enable: Option<bool>) -> bool {
+        if !self.local_flight_mode.is_enabled() {
+            self.pending_flight_toggle = Some(false);
+            return false;
+        }
+        let want_fly = enable.unwrap_or(!self.flight_controller.is_flying());
+        self.pending_flight_toggle = Some(want_fly);
+        self.local_flight_mode.is_enabled()
+    }
+
+    pub fn is_local_flying(&self) -> bool {
+        self.flight_controller.is_flying()
+    }
+
+    pub fn local_flight_stats(&self) -> (bool, bool, usize) {
+        (
+            self.flight_controller.is_flying(),
+            self.flight_controller.is_boosting(),
+            self.local_flight_sparkles.active_count(),
+        )
+    }
+
     pub fn reset(&mut self, g: Option<&EngineGlobals>) -> usize {
+        let saved_flight_mode = self.local_flight_mode;
+        self.teardown_local_flight(g, false);
         let cleared = self.despawn_all_peers(g);
         *self = Self::default();
+        self.local_flight_mode = saved_flight_mode;
         cleared
     }
 
@@ -2141,8 +2327,8 @@ impl ProxySyncManager {
         self.local_peer_id = local_peer_id;
         self.head_bounce_enabled = head_bounce_enabled;
         if !in_session {
-            // Always despawn any live UE5 proxy actors BEFORE clearing `self.peers` so
-            // disconnecting/leaving a session can never orphan zombie proxy actors in-world.
+            // Despawn live proxy actors and disengage active flight before clearing peers.
+            self.teardown_local_flight(g, false);
             self.despawn_all_peers(g);
             self.peers.clear();
             self.last_sent_pose = None;
@@ -2229,6 +2415,7 @@ impl ProxySyncManager {
         );
 
         if zone_changed || !settled {
+            self.teardown_local_flight(g, true);
             self.settle_elapsed_secs = 0.0;
             self.local_valid_ticks = 0;
             self.last_sent_pose = None;
@@ -2346,7 +2533,9 @@ impl ProxySyncManager {
                     peer.voice_comp_weak,
                     peer.interaction_trigger_weak,
                     peer.held_actor_weak,
+                    peer.held_offhand_actor_weak,
                     peer.held_light_actor_weak,
+                    peer.flight_aura_light_weak,
                     peer.bike_actor_weak,
                 ] {
                     if !weak.is_explicitly_null() && ue_ui::resolve_weak(g, weak) == Some(target) {
@@ -2533,6 +2722,7 @@ impl ProxySyncManager {
                     peer.zone = self.local_zone.clone();
                 }
                 peer.interp.push(self.clock_secs, pose);
+                peer.flight_sparkle = pose.flight_sparkle;
                 if !peer.has_pose {
                     peer.pos = pose.pos;
                     peer.yaw_deg = yaw_i16_to_deg(pose.yaw_i16);
@@ -2713,6 +2903,10 @@ impl ProxySyncManager {
             }
         }
 
+        // 1b. Step Starlight Flight (works in solo, host, and guest sessions) and read camera position
+        // once per tick for billboard sparkle orientation.
+        let local_cam_loc = self.tick_local_flight(g, local_pawn, now_effective_hidden, dt);
+
         // 2. Drain PE-captured outbound animation & bounce-pad events.
         let loc_hash = hash_location_id(&self.local_zone);
         if self.in_session {
@@ -2837,10 +3031,13 @@ impl ProxySyncManager {
             // Advance local damped spring-sway for cable/light held items.
             let sway_deg = peer.sway.step(dt, peer.vel, peer.held_item.uses_sway());
 
-            // Air-state transition detection -> automatic Jump / FallStart unless within 450ms of throw.
-            let is_falling = (peer.flags & pose_flags::IS_FALLING) != 0;
+            // Air-state transition detection -> automatic Jump / FallStart unless flying or within 450ms of throw.
+            let is_flying = (peer.flags & pose_flags::IS_FLYING) != 0;
+            let is_boosting = is_flying && (peer.flags & pose_flags::IS_FLIGHT_BOOST) != 0;
+            let flying_changed = is_flying != peer.prev_is_flying;
+            let is_falling = !is_flying && (peer.flags & pose_flags::IS_FALLING) != 0;
             let air_changed = is_falling != peer.prev_is_falling;
-            if !peer.prev_is_falling && is_falling {
+            if !is_flying && !peer.prev_is_falling && is_falling {
                 if (self.clock_secs - peer.last_throw_time) > THROW_AIR_SUPPRESS_SECS {
                     let auto_montage = if peer.vel[2] > 0.0 {
                         AnimMontageId::Jump
@@ -2852,11 +3049,13 @@ impl ProxySyncManager {
                 }
             }
             peer.prev_is_falling = is_falling;
+            peer.prev_is_flying = is_flying;
 
             let want_hidden =
                 now_effective_hidden || (peer.flags & pose_flags::IS_HIDDEN_IN_SCENE) != 0;
             peer.hidden = want_hidden;
             peer.bike_attached = (peer.flags & pose_flags::IS_IN_BIKE) != 0;
+            let remote_sparkle_mode = FlightMode::from_pose_sparkle_u8(peer.flight_sparkle);
 
             if let Some(g) = g {
                 let mut just_spawned = false;
@@ -2898,10 +3097,35 @@ impl ProxySyncManager {
                             g,
                             proxy_actor,
                             peer,
-                            air_changed,
+                            air_changed || flying_changed,
+                            is_flying,
+                            is_boosting,
                             is_falling,
                             just_spawned || interp_snapped,
                         );
+                        flight::sync_flight_aura_light(
+                            g,
+                            proxy_actor,
+                            &mut peer.flight_aura_light_weak,
+                            is_flying && !want_hidden,
+                            if is_boosting { 1.0 } else { 0.0 },
+                            want_hidden,
+                        );
+                        if is_flying && !want_hidden && remote_sparkle_mode.has_sparkles() {
+                            peer.flight_sparkles.tick_ue(
+                                g,
+                                peer.pos,
+                                peer.vel,
+                                local_cam_loc,
+                                remote_sparkle_mode,
+                                true,
+                                is_boosting,
+                                false,
+                                dt,
+                            );
+                        } else {
+                            peer.flight_sparkles.destroy_all(g);
+                        }
 
                         // Drain queued montages onto proxy `AnimBP_Holiday`.
                         while let Some((m, rate)) = peer.pending_montages.pop_front() {
@@ -2972,19 +3196,36 @@ impl ProxySyncManager {
                     }
                 } else {
                     peer.cached_hand_world_pos = None;
+                    unsafe {
+                        peer.flight_sparkles.destroy_all(g);
+                    }
                 }
-            } else if let Some(slots) = outfits.take_pending_proxy_outfit(peer_id) {
-                // Headless coat-swap tracking for offline unit tests.
-                let new_body = slots[crate::sync::outfits::SECTION_BODY as usize]
-                    .as_ref()
-                    .map(|s| s.asset_path.clone());
-                let body_coat_changed =
-                    peer.outfit_applied && peer.last_applied_body_asset != new_body;
-                peer.outfit_applied = true;
-                peer.last_applied_body_asset = new_body;
-                if body_coat_changed {
-                    peer.held_dirty = true;
-                    peer.held_reattach_delay_secs = Some(COAT_SWAP_HELD_REATTACH_DELAY_SECS);
+            } else {
+                if is_flying && !want_hidden && remote_sparkle_mode.has_sparkles() {
+                    peer.flight_sparkles.tick_sim(
+                        peer.pos,
+                        peer.vel,
+                        remote_sparkle_mode,
+                        true,
+                        is_boosting,
+                        dt,
+                    );
+                } else {
+                    peer.flight_sparkles.clear_sim();
+                }
+                if let Some(slots) = outfits.take_pending_proxy_outfit(peer_id) {
+                    // Headless coat-swap tracking for offline unit tests.
+                    let new_body = slots[crate::sync::outfits::SECTION_BODY as usize]
+                        .as_ref()
+                        .map(|s| s.asset_path.clone());
+                    let body_coat_changed =
+                        peer.outfit_applied && peer.last_applied_body_asset != new_body;
+                    peer.outfit_applied = true;
+                    peer.last_applied_body_asset = new_body;
+                    if body_coat_changed {
+                        peer.held_dirty = true;
+                        peer.held_reattach_delay_secs = Some(COAT_SWAP_HELD_REATTACH_DELAY_SECS);
+                    }
                 }
             }
         }
@@ -3426,11 +3667,168 @@ impl ProxySyncManager {
             yaw_i16: yaw_deg_to_i16(self.local_yaw_deg),
             vel: vel_f32_to_i16(self.local_vel),
             flags: compute_local_pose_flags(
-                self.local_flags,
+                self.local_flags | self.flight_controller.pose_bits(),
                 self.cutscene_hidden,
                 self.effective_wardrobe_hidden,
             ),
             aim_pitch_i8: pitch_deg_to_i8(self.local_aim_pitch_deg),
+            flight_sparkle: self.local_flight_mode.to_pose_sparkle_u8(),
+        }
+    }
+
+    fn tick_local_flight(
+        &mut self,
+        g: Option<&EngineGlobals>,
+        local_pawn: Option<*mut UObject>,
+        now_effective_hidden: bool,
+        dt: f32,
+    ) -> [f32; 3] {
+        let flight_enabled = self.local_flight_mode.is_enabled();
+        let flight_zone_ok = self.local_zone.is_empty()
+            || (self.local_settled && crate::sync::streaming::is_playable_zone(&self.local_zone));
+        let in_bike = (self.local_flags & pose_flags::IS_IN_BIKE) != 0;
+        let aiming = (self.local_flags & pose_flags::IS_AIMING) != 0;
+        let paused = self.local_paused || now_effective_hidden;
+
+        if let Some(g) = g {
+            let world = unsafe { ue_ui::get_live_gworld(g) };
+            let pc = world.and_then(|w| unsafe { ue_ui::get_primary_player_controller(g, w) });
+            let mut input = if let (Some(pc_ptr), Some(pawn_ptr)) = (pc, local_pawn) {
+                unsafe {
+                    flight::sample_flight_input(
+                        g,
+                        pc_ptr,
+                        pawn_ptr,
+                        flight_enabled && flight_zone_ok,
+                        self.local_move_speed_pct,
+                        paused,
+                        in_bike,
+                        aiming,
+                    )
+                }
+            } else {
+                flight::FlightInput {
+                    host_flight_enabled: false,
+                    move_speed_pct: self.local_move_speed_pct,
+                    paused,
+                    in_bike,
+                    aiming,
+                    ..flight::FlightInput::default()
+                }
+            };
+
+            if let Some(want_fly) = self.pending_flight_toggle.take() {
+                if !want_fly && self.flight_controller.is_flying() {
+                    input.host_flight_enabled = false;
+                } else if want_fly
+                    && !self.flight_controller.is_flying()
+                    && flight_enabled
+                    && flight_zone_ok
+                    && !in_bike
+                    && !paused
+                {
+                    input.toggle_f = true;
+                }
+            }
+
+            let step = self.flight_controller.step(input, dt);
+            self.local_flags =
+                (self.local_flags & !(pose_flags::IS_FLYING | pose_flags::IS_FLIGHT_BOOST))
+                    | step.pose_bits;
+            if step.flying {
+                self.local_vel = step.desired_velocity_cm_s;
+            }
+            let pawn_ptr = local_pawn.unwrap_or(core::ptr::null_mut());
+            unsafe {
+                flight::apply_local_flight_step(
+                    g,
+                    pawn_ptr,
+                    &step,
+                    &mut self.local_flight_mesh_baseline,
+                    &mut self.local_flight_aura_light_weak,
+                    &mut self.local_flight_montage_weak,
+                );
+            }
+            let cam_loc = match (pc, self.local_pos) {
+                (Some(pc_ptr), Some(pos)) => unsafe {
+                    read_local_camera_location_ue(g, pc_ptr, pos)
+                },
+                (_, Some(pos)) => [pos[0], pos[1], pos[2] + 64.0],
+                _ => [0.0, 0.0, 120.0],
+            };
+            if step.flying
+                && !now_effective_hidden
+                && self.local_flight_mode.has_sparkles()
+                && flight_zone_ok
+            {
+                let origin = self.local_pos.unwrap_or([0.0; 3]);
+                unsafe {
+                    self.local_flight_sparkles.tick_ue(
+                        g,
+                        origin,
+                        step.desired_velocity_cm_s,
+                        cam_loc,
+                        self.local_flight_mode,
+                        true,
+                        step.boosting,
+                        false,
+                        dt,
+                    );
+                }
+            } else {
+                unsafe {
+                    self.local_flight_sparkles.destroy_all(g);
+                }
+            }
+            cam_loc
+        } else {
+            let mut input = flight::FlightInput {
+                host_flight_enabled: flight_enabled && flight_zone_ok,
+                move_speed_pct: self.local_move_speed_pct,
+                paused,
+                in_bike,
+                aiming,
+                ..flight::FlightInput::default()
+            };
+            if let Some(want_fly) = self.pending_flight_toggle.take() {
+                if !want_fly && self.flight_controller.is_flying() {
+                    input.host_flight_enabled = false;
+                } else if want_fly
+                    && !self.flight_controller.is_flying()
+                    && flight_enabled
+                    && flight_zone_ok
+                    && !in_bike
+                    && !paused
+                {
+                    input.toggle_f = true;
+                }
+            }
+            let step = self.flight_controller.step(input, dt);
+            self.local_flags =
+                (self.local_flags & !(pose_flags::IS_FLYING | pose_flags::IS_FLIGHT_BOOST))
+                    | step.pose_bits;
+            if step.flying {
+                self.local_vel = step.desired_velocity_cm_s;
+            }
+            if step.flying
+                && !now_effective_hidden
+                && self.local_flight_mode.has_sparkles()
+                && flight_zone_ok
+            {
+                let origin = self.local_pos.unwrap_or([0.0; 3]);
+                self.local_flight_sparkles.tick_sim(
+                    origin,
+                    step.desired_velocity_cm_s,
+                    self.local_flight_mode,
+                    true,
+                    step.boosting,
+                    dt,
+                );
+            } else {
+                self.local_flight_sparkles.clear_sim();
+            }
+            let pos = self.local_pos.unwrap_or([0.0; 3]);
+            [pos[0], pos[1], pos[2] + 64.0]
         }
     }
 
@@ -3458,6 +3856,7 @@ impl ProxySyncManager {
             dist3_cm(prev.pos, pose.pos) > 0.5
                 || (prev.yaw_i16 as i32 - pose.yaw_i16 as i32).abs() > 16
                 || prev.flags != pose.flags
+                || prev.flight_sparkle != pose.flight_sparkle
                 || speed >= IDLE_VEL_CLAMP_CM_S
                 || stop_edge
                 || dist3_cm(prev_vel, self.local_vel) > 10.0
@@ -3941,7 +4340,13 @@ fn drop_unsafe_proxy_handles(peer: &mut RemoteProxyEntry, drop_counter: &mut u64
     peer.voice_comp_weak = FWeakObjectPtr::INVALID;
     peer.interaction_trigger_weak = FWeakObjectPtr::INVALID;
     peer.held_actor_weak = FWeakObjectPtr::INVALID;
+    peer.held_offhand_actor_weak = FWeakObjectPtr::INVALID;
+    peer.held_offhand_kind = OffhandBulbSpec::None;
     peer.held_light_actor_weak = FWeakObjectPtr::INVALID;
+    peer.flight_aura_light_weak = FWeakObjectPtr::INVALID;
+    peer.flight_sparkles = FlightSparklePool::remote();
+    peer.flight_mesh_baseline = None;
+    peer.prev_is_flying = false;
     peer.bike_actor_weak = FWeakObjectPtr::INVALID;
     peer.cached_hand_world_pos = None;
 }
@@ -3959,12 +4364,34 @@ unsafe fn despawn_peer_actors(
     }
     peer.held_actor_weak = FWeakObjectPtr::INVALID;
 
+    if let Some(offhand) = ue_ui::resolve_weak(g, peer.held_offhand_actor_weak) {
+        if local_pawn != Some(offhand) {
+            destroy_actor(g, offhand);
+        }
+    }
+    peer.held_offhand_actor_weak = FWeakObjectPtr::INVALID;
+    peer.held_offhand_kind = OffhandBulbSpec::None;
+
     if let Some(held_light) = ue_ui::resolve_weak(g, peer.held_light_actor_weak) {
         if local_pawn != Some(held_light) {
             destroy_actor(g, held_light);
         }
     }
     peer.held_light_actor_weak = FWeakObjectPtr::INVALID;
+
+    if let Some(aura_light) = ue_ui::resolve_weak(g, peer.flight_aura_light_weak) {
+        if local_pawn != Some(aura_light) {
+            flight::destroy_flight_aura_light(g, &mut peer.flight_aura_light_weak);
+        } else {
+            peer.flight_aura_light_weak = FWeakObjectPtr::INVALID;
+        }
+    } else {
+        peer.flight_aura_light_weak = FWeakObjectPtr::INVALID;
+    }
+
+    peer.flight_sparkles.destroy_all(g);
+    peer.flight_mesh_baseline = None;
+    peer.prev_is_flying = false;
 
     if let Some(bike) = ue_ui::resolve_weak(g, peer.bike_actor_weak) {
         if local_pawn != Some(bike) {
@@ -4615,6 +5042,13 @@ unsafe fn apply_proxy_visibility(
     if let Some(held) = ue_ui::resolve_weak(g, peer.held_actor_weak) {
         set_actor_hidden_in_game(g, held, hidden);
     }
+    if let Some(offhand) = ue_ui::resolve_weak(g, peer.held_offhand_actor_weak) {
+        set_actor_hidden_in_game(g, offhand, hidden);
+    }
+    if hidden {
+        flight::destroy_flight_aura_light(g, &mut peer.flight_aura_light_weak);
+        peer.flight_sparkles.destroy_all(g);
+    }
     if let Some(held_light) = ue_ui::resolve_weak(g, peer.held_light_actor_weak) {
         let glow_on = derive_held_glow_light_spec(
             peer.held_item.kind,
@@ -4651,8 +5085,10 @@ unsafe fn apply_proxy_visibility(
 unsafe fn apply_proxy_kinematics(
     g: &EngineGlobals,
     proxy_actor: *mut UObject,
-    peer: &RemoteProxyEntry,
+    peer: &mut RemoteProxyEntry,
     air_changed: bool,
+    is_flying: bool,
+    is_boosting: bool,
     is_falling: bool,
     b_teleport: bool,
 ) {
@@ -4660,7 +5096,7 @@ unsafe fn apply_proxy_kinematics(
         set_actor_location_and_yaw_mode(g, proxy_actor, peer.pos, peer.yaw_deg, b_teleport);
         let vel = clamp_idle_horizontal_vel(peer.vel);
         write_char_move_velocity(g, proxy_actor, vel);
-        let is_sprinting = (peer.flags & pose_flags::IS_SPRINTING) != 0;
+        let is_sprinting = !is_flying && (peer.flags & pose_flags::IS_SPRINTING) != 0;
         let _ = ue_ui::write_bool_prop(g, proxy_actor, "IsRunning", is_sprinting);
         if let Some(mesh) = ue_ui::read_obj_prop(g, proxy_actor, "CharacterMesh0")
             .or_else(|| ue_ui::read_obj_prop(g, proxy_actor, "Mesh"))
@@ -4675,13 +5111,38 @@ unsafe fn apply_proxy_kinematics(
                     }
                 }
             }
+            if is_flying {
+                let base = peer.flight_mesh_baseline.get_or_insert_with(|| FlightMeshBaseline {
+                    loc: read_comp_relative_loc(g, mesh).unwrap_or([0.0; 3]),
+                    rot_pyr_deg: read_comp_relative_rot(g, mesh).unwrap_or([0.0, -90.0, 0.0]),
+                });
+                let (bank_pitch, bank_roll) =
+                    flight::compute_flight_bank_deg(peer.vel, peer.yaw_deg, is_boosting);
+                set_comp_relative_rot(
+                    g,
+                    mesh,
+                    [
+                        base.rot_pyr_deg[0] + bank_pitch as f64,
+                        base.rot_pyr_deg[1],
+                        base.rot_pyr_deg[2] + bank_roll as f64,
+                    ],
+                );
+            } else if let Some(base) = peer.flight_mesh_baseline.take() {
+                set_comp_relative_rot(g, mesh, base.rot_pyr_deg);
+            }
         }
         if air_changed {
             if let Some(move_comp) = ue_ui::read_obj_prop(g, proxy_actor, "CharMoveComp")
                 .or_else(|| ue_ui::read_obj_prop(g, proxy_actor, "CharacterMovement"))
             {
-                // MOVE_Falling = 3, MOVE_Walking = 1; CharMoveComp tick remains disabled.
-                set_movement_mode(g, move_comp, if is_falling { 3u8 } else { 1u8 });
+                // Use MOVE_Falling while flying so AnimBP_Holiday stays in its falling pose;
+                // CharMoveComp tick remains disabled on remote proxies so gravity does not apply.
+                let mode = if is_flying || is_falling {
+                    MOVE_FALLING_MODE
+                } else {
+                    MOVE_WALKING_MODE
+                };
+                set_movement_mode(g, move_comp, mode);
                 set_component_tick_enabled(g, move_comp, false);
             }
         }
@@ -4731,6 +5192,11 @@ unsafe fn sync_proxy_held_item(
             destroy_actor(g, held);
         }
         peer.held_actor_weak = FWeakObjectPtr::INVALID;
+        if let Some(offhand) = ue_ui::resolve_weak(g, peer.held_offhand_actor_weak) {
+            destroy_actor(g, offhand);
+        }
+        peer.held_offhand_actor_weak = FWeakObjectPtr::INVALID;
+        peer.held_offhand_kind = OffhandBulbSpec::None;
         if let Some(held_light) = ue_ui::resolve_weak(g, peer.held_light_actor_weak) {
             destroy_actor(g, held_light);
         }
@@ -4757,6 +5223,11 @@ unsafe fn sync_proxy_held_item(
             destroy_actor(g, old);
         }
         peer.held_actor_weak = FWeakObjectPtr::INVALID;
+        if let Some(old_off) = ue_ui::resolve_weak(g, peer.held_offhand_actor_weak) {
+            destroy_actor(g, old_off);
+        }
+        peer.held_offhand_actor_weak = FWeakObjectPtr::INVALID;
+        peer.held_offhand_kind = OffhandBulbSpec::None;
 
         let uses_sway = peer.held_item.uses_sway();
         let raw_mesh_path = peer.held_item.mesh_path.as_deref().unwrap_or(match peer.held_item.kind {
@@ -4978,6 +5449,124 @@ unsafe fn sync_proxy_held_item(
             let (rel_pos, rel_rot, rel_scale) =
                 effective_remote_held_pose(peer.held_is_skeletal, &peer.held_item, sway_deg);
             set_actor_relative_location_rot_scale(g, held, rel_pos, rel_rot, rel_scale);
+        });
+    }
+
+    sync_proxy_held_offhand_bulb(g, proxy_actor, peer, hidden, need_rebuild);
+}
+
+unsafe fn sync_proxy_held_offhand_bulb(
+    g: &EngineGlobals,
+    proxy_actor: *mut UObject,
+    peer: &mut RemoteProxyEntry,
+    hidden: bool,
+    force_rebuild: bool,
+) {
+    let want = derive_offhand_bulb_spec(
+        peer.held_item.kind,
+        peer.held_item.is_neon,
+        peer.held_is_skeletal,
+    );
+    if want == OffhandBulbSpec::None {
+        if let Some(old) = ue_ui::resolve_weak(g, peer.held_offhand_actor_weak) {
+            destroy_actor(g, old);
+        }
+        peer.held_offhand_actor_weak = FWeakObjectPtr::INVALID;
+        peer.held_offhand_kind = OffhandBulbSpec::None;
+        return;
+    }
+
+    let need_spawn = force_rebuild
+        || peer.held_offhand_kind != want
+        || ue_ui::resolve_weak(g, peer.held_offhand_actor_weak).is_none();
+    if need_spawn {
+        if let Some(old) = ue_ui::resolve_weak(g, peer.held_offhand_actor_weak) {
+            destroy_actor(g, old);
+        }
+        peer.held_offhand_actor_weak = FWeakObjectPtr::INVALID;
+        peer.held_offhand_kind = OffhandBulbSpec::None;
+
+        let mesh_path = match want {
+            OffhandBulbSpec::StringLight => PATH_OFFHAND_BULB_MESH,
+            OffhandBulbSpec::Neon => PATH_CABLE_START_SPHERE_MESH,
+            OffhandBulbSpec::None => return,
+        };
+        let Some(mesh_obj) = with_mod_call_guard(|| load_asset(g, mesh_path)) else {
+            return;
+        };
+        if !is_static_mesh_asset(g, mesh_obj) {
+            return;
+        }
+        let Some(offhand) =
+            spawn_cosmetic_actor(g, PATH_STATIC_MESH_ACTOR_CLASS, peer.pos, peer.yaw_deg)
+        else {
+            return;
+        };
+        with_mod_call_guard(|| {
+            set_actor_enable_collision(g, offhand, false);
+            set_actor_hidden_in_game(g, offhand, hidden);
+            if let Some(c) = ue_ui::read_obj_prop(g, offhand, "StaticMeshComponent") {
+                disable_component_collision_and_overlap(g, c);
+                // Set Movable before assigning mesh and attaching to RightHand.
+                if let Some(mob_fn) = ue_ui::find_fn_on_obj(g, c, "SetMobility") {
+                    let mut mp = ue_ui::DynParams::new();
+                    let _ = mp.write_prop::<u8>(g, mob_fn, "NewMobility", 2u8);
+                    let _ = mp.call(g, c, mob_fn);
+                }
+                if object_has_super_class(g, c, is_static_mesh_component_class_name) {
+                    if let Some(f) = ue_ui::find_fn_on_obj(g, c, "SetStaticMesh") {
+                        let mut p = ue_ui::DynParams::new();
+                        let _ = write_obj_any(&mut p, g, f, &["NewMesh", "InMesh"], mesh_obj);
+                        let _ = p.call(g, c, f);
+                    }
+                }
+                match want {
+                    OffhandBulbSpec::StringLight => {
+                        let primary = primary_offhand_bulb_hdr_color(
+                            peer.held_item.mesh_path.as_deref(),
+                            peer.held_item.bulb_palette.as_ref(),
+                        );
+                        apply_bulb_palette_to_slot(g, c, 0, &[primary; 6]);
+                        if let Some(m_base) = load_asset(g, PATH_MAT_CABLE_BASE) {
+                            set_component_material(g, c, 1, m_base);
+                        }
+                    }
+                    OffhandBulbSpec::Neon => {
+                        if let Some(m_neon) = load_asset(g, PATH_MAT_CABLE_NEON) {
+                            set_component_material(g, c, 0, m_neon);
+                        }
+                    }
+                    OffhandBulbSpec::None => {}
+                }
+            }
+            if let Some(char_mesh) = ue_ui::read_obj_prop(g, proxy_actor, "CharacterMesh0")
+                .or_else(|| ue_ui::read_obj_prop(g, proxy_actor, "Mesh"))
+            {
+                attach_actor_to_component(g, offhand, char_mesh, HELD_OFFHAND_SOCKET);
+            }
+            set_actor_relative_location_rot_scale(
+                g,
+                offhand,
+                HELD_OFFHAND_REL_POS,
+                HELD_OFFHAND_REL_ROT,
+                offhand_bulb_rel_scale(want),
+            );
+        });
+        peer.held_offhand_actor_weak = ue_ui::make_weak(g, offhand);
+        peer.held_offhand_kind = want;
+        return;
+    }
+
+    if let Some(offhand) = ue_ui::resolve_weak(g, peer.held_offhand_actor_weak) {
+        with_mod_call_guard(|| {
+            set_actor_hidden_in_game(g, offhand, hidden);
+            set_actor_relative_location_rot_scale(
+                g,
+                offhand,
+                HELD_OFFHAND_REL_POS,
+                HELD_OFFHAND_REL_ROT,
+                offhand_bulb_rel_scale(want),
+            );
         });
     }
 }
@@ -5262,11 +5851,20 @@ unsafe fn apply_bulb_palette_to_component(
     comp: *mut UObject,
     palette: &[[f32; 3]; 6],
 ) {
+    apply_bulb_palette_to_slot(g, comp, 1, palette);
+}
+
+unsafe fn apply_bulb_palette_to_slot(
+    g: &EngineGlobals,
+    comp: *mut UObject,
+    element_index: i32,
+    palette: &[[f32; 3]; 6],
+) {
     let base_mat = load_asset(g, PATH_MAT_LIGHT_VERTEX_COLOR);
     let mid = if let Some(create_mid) = ue_ui::find_fn_on_obj(g, comp, "CreateDynamicMaterialInstance")
     {
         let mut p = ue_ui::DynParams::new();
-        let _ = p.write_prop(g, create_mid, "ElementIndex", 1i32);
+        let _ = p.write_prop(g, create_mid, "ElementIndex", element_index);
         if let Some(m) = base_mat {
             let _ = write_obj_any(&mut p, g, create_mid, &["SourceMaterial", "Parent"], m);
         }
@@ -5454,6 +6052,67 @@ unsafe fn attach_actor_to_component(
         let _ = p.write_prop::<u8>(g, f, "ScaleRule", 0u8); // KeepRelative = 0
         let _ = p.write_bool(g, f, "bWeldSimulatedBodies", false);
         let _ = p.call(g, actor, f);
+    }
+}
+
+unsafe fn read_local_camera_location_ue(
+    g: &EngineGlobals,
+    pc: *mut UObject,
+    fallback_pos: [f32; 3],
+) -> [f32; 3] {
+    let fallback = [fallback_pos[0], fallback_pos[1], fallback_pos[2] + 64.0];
+    if let Some(cam_mgr) = ue_ui::read_obj_prop(g, pc, "PlayerCameraManager") {
+        if let Some(f) = ue_ui::find_fn_on_obj(g, cam_mgr, "GetCameraLocation") {
+            let mut p = ue_ui::DynParams::new();
+            if p.call(g, cam_mgr, f).is_ok() {
+                if let Some(v) = p.read_prop::<FVector>(g, f, "ReturnValue") {
+                    let pos = [v.x as f32, v.y as f32, v.z as f32];
+                    if is_valid_world_pos(pos) {
+                        return pos;
+                    }
+                }
+            }
+        }
+    }
+    fallback
+}
+
+unsafe fn read_comp_relative_loc(g: &EngineGlobals, comp: *mut UObject) -> Option<[f64; 3]> {
+    if comp.is_null() || !is_readable_range(comp as usize, size_of::<UObject>()) {
+        return None;
+    }
+    let pool = global_name_pool(g)?;
+    let info = resolve_property_offset(&(*(*comp).class_private).base, pool, "RelativeLocation")?;
+    let v = core::ptr::read_unaligned((comp as *const u8).add(info.offset) as *const FVector);
+    Some([v.x, v.y, v.z])
+}
+
+unsafe fn read_comp_relative_rot(g: &EngineGlobals, comp: *mut UObject) -> Option<[f64; 3]> {
+    if comp.is_null() || !is_readable_range(comp as usize, size_of::<UObject>()) {
+        return None;
+    }
+    let pool = global_name_pool(g)?;
+    let info = resolve_property_offset(&(*(*comp).class_private).base, pool, "RelativeRotation")?;
+    let r = core::ptr::read_unaligned((comp as *const u8).add(info.offset) as *const FRotator);
+    Some([r.pitch, r.yaw, r.roll])
+}
+
+unsafe fn set_comp_relative_rot(g: &EngineGlobals, comp: *mut UObject, rot_pyr: [f64; 3]) {
+    if let Some(f) = ue_ui::find_fn_on_obj(g, comp, "K2_SetRelativeRotation") {
+        let mut p = ue_ui::DynParams::new();
+        let _ = p.write_prop(
+            g,
+            f,
+            "NewRotation",
+            FRotator {
+                pitch: rot_pyr[0],
+                yaw: rot_pyr[1],
+                roll: rot_pyr[2],
+            },
+        );
+        let _ = p.write_bool(g, f, "bSweep", false);
+        let _ = p.write_bool(g, f, "bTeleport", true);
+        let _ = p.call(g, comp, f);
     }
 }
 
@@ -8112,6 +8771,7 @@ mod tests {
             vel: [100, 0, 0],
             flags: 0,
             aim_pitch_i8: 0,
+            flight_sparkle: 0,
         };
         buf.push(1.00, &make_pose([0.0, 0.0, 100.0], 0.0));
         buf.push(1.04, &make_pose([100.0, 0.0, 100.0], 90.0));
@@ -8145,6 +8805,7 @@ mod tests {
             vel: [500, 0, 0],
             flags: pose_flags::IS_SPRINTING,
             aim_pitch_i8: 0,
+            flight_sparkle: 0,
         };
         // Simulate real 30 Hz sprint (16.67 cm/pkt) arriving with harsh OS/frame jitter + same-tick burst!
         let arrivals = [
@@ -8188,6 +8849,7 @@ mod tests {
             vel: [vx, 0, 0],
             flags: 0,
             aim_pitch_i8: 0,
+            flight_sparkle: 0,
         };
         buf.push(1.00, &mk(0.0, 500));
         buf.push(1.033, &mk(16.5, 500));
@@ -8303,6 +8965,7 @@ mod tests {
                 vel: [0, 0, 0],
                 flags: 0,
                 aim_pitch_i8: 0,
+                flight_sparkle: 0,
             }),
         ));
 
@@ -8318,6 +8981,7 @@ mod tests {
                 vel: [0, 0, 0],
                 flags: 0,
                 aim_pitch_i8: 0,
+                flight_sparkle: 0,
             }),
         ));
 
@@ -8375,6 +9039,7 @@ mod tests {
                 vel: [0, 0, 320],
                 flags: pose_flags::IS_FALLING | pose_flags::IS_IN_BIKE,
                 aim_pitch_i8: 0,
+                flight_sparkle: 0,
             }),
         );
         mgr.tick(None, 0.12, &mut outfits, &mut out);
@@ -8470,6 +9135,7 @@ mod tests {
                 vel: [0, 0, 0],
                 flags: 0,
                 aim_pitch_i8: 0,
+                flight_sparkle: 0,
             }),
         );
         assert_eq!(mgr.snapshot().active_proxy_count, 1);
@@ -8549,6 +9215,7 @@ mod tests {
                     vel: [0, 0, 0],
                     flags: 0,
                     aim_pitch_i8: 0,
+                    flight_sparkle: 0,
                 }),
             ));
             assert!(guest.on_net_message(
@@ -8591,6 +9258,7 @@ mod tests {
                 vel: [0, 0, 0],
                 flags: 0,
                 aim_pitch_i8: 0,
+                flight_sparkle: 0,
             }),
         ));
 
@@ -9791,6 +10459,7 @@ mod tests {
             vel: [0; 3],
             flags: 0,
             aim_pitch_i8: 0,
+            flight_sparkle: 0,
         });
         assert!(proxies.on_net_message(None, 1, &pose));
         let mut outfits = crate::sync::outfits::OutfitSyncManager::default();
@@ -9858,5 +10527,185 @@ mod tests {
         assert_eq!(p_pos, [1.0, 2.0, 3.0]);
         assert_eq!(p_rot, [4.0, 5.0, 6.0]);
         assert_eq!(p_scl, [0.6, 0.6, 0.6]);
+    }
+
+    #[test]
+    fn offhand_bulb_spec_and_primary_hdr_color_selection() {
+        assert_eq!(
+            derive_offhand_bulb_spec(HeldItemKind::StringLight, false, true),
+            OffhandBulbSpec::StringLight
+        );
+        assert_eq!(
+            derive_offhand_bulb_spec(HeldItemKind::Neon, true, true),
+            OffhandBulbSpec::Neon
+        );
+        assert_eq!(
+            derive_offhand_bulb_spec(HeldItemKind::StringLight, true, true),
+            OffhandBulbSpec::Neon
+        );
+        // Static lanterns and non-cable items omit the RightHand piece.
+        assert_eq!(
+            derive_offhand_bulb_spec(HeldItemKind::StringLight, false, false),
+            OffhandBulbSpec::None
+        );
+        for kind in [
+            HeldItemKind::Empty,
+            HeldItemKind::Scissors,
+            HeldItemKind::Garland,
+            HeldItemKind::Tinsel,
+            HeldItemKind::Prop,
+            HeldItemKind::Ornament,
+        ] {
+            assert_eq!(derive_offhand_bulb_spec(kind, false, true), OffhandBulbSpec::None);
+            assert_eq!(derive_offhand_bulb_spec(kind, false, false), OffhandBulbSpec::None);
+        }
+
+        let live_hdr = [
+            [25.0, 0.0076, 0.9551],
+            [16.67, 15.64, 5.83],
+            [0.0, 18.82, 3.63],
+            [0.0, 17.07, 20.18],
+            [24.78, 2.06, 0.10],
+            [25.0, 0.0, 0.0],
+        ];
+        let prim = primary_offhand_bulb_hdr_color(None, Some(&live_hdr));
+        assert!((prim[0] - 25.0).abs() < 1e-3);
+        assert!((prim[1] - 0.0076).abs() < 1e-3);
+
+        // LDR / missing palette is boosted to vanilla HDR radiance.
+        let fallback_prim = primary_offhand_bulb_hdr_color(None, None);
+        assert!(fallback_prim[0] >= 10.0);
+
+        // Scaled to match vanilla held ISM bulb and neon cable sphere dimensions.
+        assert_eq!(offhand_bulb_rel_scale(OffhandBulbSpec::StringLight), [0.42, 0.42, 0.42]);
+        assert_eq!(offhand_bulb_rel_scale(OffhandBulbSpec::Neon), [0.60, 0.60, 0.60]);
+        assert_eq!(offhand_bulb_rel_scale(OffhandBulbSpec::None), [1.0, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn local_flight_mode_persists_across_reset_and_drives_pose_and_sparkles() {
+        let mut mgr = ProxySyncManager::default();
+        let mut outfits = crate::sync::outfits::OutfitSyncManager::default();
+        let mut out = Vec::new();
+
+        // Off mode blocks toggle.
+        assert!(!mgr.request_toggle_local_flight(Some(true)));
+        mgr.tick(None, 0.05, &mut outfits, &mut out);
+        assert!(!mgr.is_local_flying());
+
+        // Gold mode persists across session reset/leave and emits pose flight_sparkle.
+        mgr.set_local_flight_mode(FlightMode::Gold, None);
+        mgr.set_session(true, 1, true, None);
+        mgr.set_local_zone_state("TutHome", true, false, false, None);
+        mgr.local_pos = Some([100.0, 200.0, 300.0]);
+        assert!(mgr.request_toggle_local_flight(Some(true)));
+        for _ in 0..8 {
+            mgr.tick(None, 0.08, &mut outfits, &mut out);
+        }
+        let (flying, boosting, sparkles) = mgr.local_flight_stats();
+        assert!(flying);
+        assert!(!boosting);
+        assert!(sparkles > 0 && sparkles <= flight::LOCAL_SPARKLE_POOL_SIZE);
+
+        let pose = mgr.build_local_pose([100.0, 200.0, 300.0]);
+        assert_ne!(pose.flags & pose_flags::IS_FLYING, 0);
+        assert_eq!(pose.flight_sparkle, FlightMode::Gold.to_pose_sparkle_u8());
+
+        // Switching to Silver while hovering triggers an immediate pose emit.
+        out.clear();
+        mgr.set_local_flight_mode(FlightMode::Silver, None);
+        mgr.tick(None, 0.05, &mut outfits, &mut out);
+        assert!(mgr.is_local_flying());
+        let silver_pose = out.iter().find_map(|(_, m)| match m {
+            NetMessage::PlayerPose(p) => Some(p),
+            _ => None,
+        });
+        assert_eq!(
+            silver_pose.map(|p| p.flight_sparkle),
+            Some(FlightMode::Silver.to_pose_sparkle_u8())
+        );
+
+        // Plain mode keeps flying but clears active sparkles.
+        mgr.set_local_flight_mode(FlightMode::Plain, None);
+        mgr.tick(None, 0.05, &mut outfits, &mut out);
+        let (flying, _, sparkles) = mgr.local_flight_stats();
+        assert!(flying);
+        assert_eq!(sparkles, 0);
+
+        // Reset preserves personal flight_mode preference while disengaging active flight.
+        mgr.reset(None);
+        assert!(!mgr.is_local_flying());
+        assert_eq!(mgr.local_flight_mode(), FlightMode::Plain);
+        assert_eq!(mgr.local_flight_stats().2, 0);
+
+        // Off mode immediately disengages.
+        mgr.set_local_flight_mode(FlightMode::Off, None);
+        assert!(!mgr.is_local_flying());
+        assert!(!mgr.request_toggle_local_flight(None));
+    }
+
+    #[test]
+    fn remote_pose_flight_sparkle_drives_remote_pool_and_clears_on_land_or_hide() {
+        let mut mgr = ProxySyncManager::default();
+        let mut outfits = crate::sync::outfits::OutfitSyncManager::default();
+        let mut out = Vec::new();
+        let zone_hash = hash_location_id("TutHome");
+
+        mgr.set_session(true, 0, true, None);
+        mgr.set_local_zone_state("TutHome", true, false, false, None);
+        mgr.set_peer_zone(1, "TutHome", true, None);
+
+        let rgb_pose = NetMessage::PlayerPose(PlayerPose {
+            peer_id: 1,
+            location_id_hash: zone_hash,
+            pos: [50.0, 50.0, 220.0],
+            yaw_i16: 0,
+            vel: [300, 0, 0],
+            flags: pose_flags::IS_FLYING | pose_flags::IS_FLIGHT_BOOST,
+            aim_pitch_i8: 0,
+            flight_sparkle: FlightMode::Rgb.to_pose_sparkle_u8(),
+        });
+        assert!(mgr.on_net_message(None, 1, &rgb_pose));
+        for _ in 0..8 {
+            mgr.tick(None, 0.08, &mut outfits, &mut out);
+        }
+        let remote_count = mgr.peers.get(&1).unwrap().flight_sparkles.active_count();
+        assert!(remote_count > 0 && remote_count <= flight::REMOTE_SPARKLE_POOL_SIZE);
+
+        // Switching remote peer sparkle mode to Plain clears its pool immediately.
+        let plain_pose = NetMessage::PlayerPose(PlayerPose {
+            peer_id: 1,
+            location_id_hash: zone_hash,
+            pos: [50.0, 50.0, 220.0],
+            yaw_i16: 0,
+            vel: [300, 0, 0],
+            flags: pose_flags::IS_FLYING,
+            aim_pitch_i8: 0,
+            flight_sparkle: FlightMode::Plain.to_pose_sparkle_u8(),
+        });
+        assert!(mgr.on_net_message(None, 1, &plain_pose));
+        mgr.tick(None, 0.12, &mut outfits, &mut out);
+        assert_eq!(mgr.peers.get(&1).unwrap().flight_sparkles.active_count(), 0);
+
+        // Re-enable Gold, then hide proxy in scene -> pool clears immediately.
+        let gold_pose = NetMessage::PlayerPose(PlayerPose {
+            peer_id: 1,
+            location_id_hash: zone_hash,
+            pos: [50.0, 50.0, 220.0],
+            yaw_i16: 0,
+            vel: [0, 0, 0],
+            flags: pose_flags::IS_FLYING,
+            aim_pitch_i8: 0,
+            flight_sparkle: FlightMode::Gold.to_pose_sparkle_u8(),
+        });
+        assert!(mgr.on_net_message(None, 1, &gold_pose));
+        for _ in 0..6 {
+            mgr.tick(None, 0.10, &mut outfits, &mut out);
+        }
+        assert!(mgr.peers.get(&1).unwrap().flight_sparkles.active_count() > 0);
+
+        mgr.set_local_zone_state("TutHome", true, true, false, None);
+        mgr.tick(None, 0.05, &mut outfits, &mut out);
+        assert_eq!(mgr.peers.get(&1).unwrap().flight_sparkles.active_count(), 0);
     }
 }

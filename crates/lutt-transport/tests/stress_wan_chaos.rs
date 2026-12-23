@@ -614,6 +614,7 @@ fn t1_wan_chaos_600_dec_snapshot_and_1_5mb_save_with_12s_blackout_and_mtu_1200()
                         vel: [10, 0, 0],
                         flags: 0,
                         aim_pitch_i8: 0,
+                        flight_sparkle: 0,
                     }),
                 );
             }
@@ -727,6 +728,7 @@ fn t1_game_thread_stall_14s_background_pump_keeps_peers_alive() {
                     vel: [0; 3],
                     flags: 0,
                     aim_pitch_i8: 0,
+                    flight_sparkle: 0,
                 }),
             );
             if sent_reliable[i] < 20 && (pose_seq % 10) == 0 {
