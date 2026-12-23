@@ -417,6 +417,8 @@ powershell -ExecutionPolicy Bypass -File scripts/deploy_dev.ps1
 
 LUTT-Coop is an unofficial, fan-made community mod and is not affiliated with or endorsed by **Meadow Studios**. Huge thanks to **Meadow Studios** for creating *Light Up The Town*. Please support the game on Steam!
 
+A big thank you as well to **ShadowCanvas815** and **Ctr1_sOftw4re** for all the passion they put into *Light Up The Town* multiplayer modding, for sparking the idea to add flying, and for helping highlight several polish details along the way (held light sizing, off-hand bulbs, mid-air throws, and the main menu fade-out). Wishing them all the best on their upcoming mods!
+
 ## License
 
 LUTT-Coop is source-available: you are welcome to read the code, check it for security, and compile personal builds locally, while redistribution, re-uploads, and modified forks require permission. See [LICENSE](LICENSE) for the full terms.
