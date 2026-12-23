@@ -1,0 +1,24 @@
+# Rust build outputs
+/target/
+**/*.rs.bk
+*.pdb
+*.exp
+*.lib
+
+# Local test / scratch artifacts
+/dist/
+/_scratch/
+*.log
+*.tmp
+*.bak
+
+# IDE / OS metadata
+.vs/
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+
+# Python bytecode
+__pycache__/
+*.py[cod]

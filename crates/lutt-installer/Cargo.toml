@@ -1,0 +1,11 @@
+[package]
+name = "lutt-installer"
+version = "1.0.0"
+edition = "2021"
+description = "Standalone Win32 GUI + CLI 1-click installer for LUTT-Coop"
+
+[[bin]]
+name = "LUTT-Coop-Setup"
+path = "src/main.rs"
+
+[dependencies]

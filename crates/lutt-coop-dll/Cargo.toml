@@ -1,0 +1,19 @@
+[package]
+name = "lutt-coop-dll"
+version = "1.0.0"
+edition = "2021"
+build = "build.rs"
+
+[lib]
+name = "winhttp"
+crate-type = ["cdylib"]
+
+[dependencies]
+lutt-assets = { path = "../lutt-assets" }
+lutt-gvas = { path = "../lutt-gvas" }
+lutt-protocol = { path = "../lutt-protocol" }
+lutt-transport = { path = "../lutt-transport" }
+lutt-ue5 = { path = "../lutt-ue5" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+zstd = "0.13"

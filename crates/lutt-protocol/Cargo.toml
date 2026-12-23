@@ -1,0 +1,10 @@
+[package]
+name = "lutt-protocol"
+version = "1.0.0"
+edition = "2021"
+description = "Pure-Rust wire protocol, CRDTs, decoration dependency graph, cutscene vote FSM, input conflict solver, and TOML configs for LUTT-Coop"
+
+[dependencies]
+postcard = { version = "1.1", features = ["alloc"] }
+serde = { version = "1.0", features = ["derive"] }
+toml = "0.8"

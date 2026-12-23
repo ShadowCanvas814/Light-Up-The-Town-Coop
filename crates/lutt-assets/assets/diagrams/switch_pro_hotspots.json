@@ -1,0 +1,18 @@
+[
+  {"ue_key":"Gamepad_LeftTrigger","display_label":"ZL","x_norm":0.319336,"y_norm":0.123047,"w_norm":0.072266,"h_norm":0.046875,"is_round":false},
+  {"ue_key":"Gamepad_LeftShoulder","display_label":"L","x_norm":0.292969,"y_norm":0.177734,"w_norm":0.093750,"h_norm":0.050781,"is_round":false},
+  {"ue_key":"Gamepad_RightTrigger","display_label":"ZR","x_norm":0.608398,"y_norm":0.123047,"w_norm":0.072266,"h_norm":0.046875,"is_round":false},
+  {"ue_key":"Gamepad_RightShoulder","display_label":"R","x_norm":0.613281,"y_norm":0.177734,"w_norm":0.093750,"h_norm":0.050781,"is_round":false},
+  {"ue_key":"Gamepad_Special_Left","display_label":"−","x_norm":0.413986,"y_norm":0.248862,"w_norm":0.029297,"h_norm":0.058594,"is_round":true},
+  {"ue_key":"Gamepad_Special_Right","display_label":"+","x_norm":0.554687,"y_norm":0.249472,"w_norm":0.029297,"h_norm":0.058594,"is_round":true},
+  {"ue_key":"Gamepad_LeftThumbstick","display_label":"LS","x_norm":0.303824,"y_norm":0.276787,"w_norm":0.085938,"h_norm":0.171875,"is_round":true},
+  {"ue_key":"Gamepad_DPad_Up","display_label":"D-Up","x_norm":0.407408,"y_norm":0.470654,"w_norm":0.027344,"h_norm":0.054688,"is_round":false},
+  {"ue_key":"Gamepad_DPad_Down","display_label":"D-Down","x_norm":0.408119,"y_norm":0.590247,"w_norm":0.027344,"h_norm":0.054688,"is_round":false},
+  {"ue_key":"Gamepad_DPad_Left","display_label":"D-Left","x_norm":0.378122,"y_norm":0.530207,"w_norm":0.027344,"h_norm":0.054688,"is_round":false},
+  {"ue_key":"Gamepad_DPad_Right","display_label":"D-Right","x_norm":0.437199,"y_norm":0.531158,"w_norm":0.027344,"h_norm":0.054688,"is_round":false},
+  {"ue_key":"Gamepad_RightThumbstick","display_label":"RS","x_norm":0.534449,"y_norm":0.462477,"w_norm":0.085938,"h_norm":0.171875,"is_round":true},
+  {"ue_key":"Gamepad_FaceButton_Top","display_label":"X","x_norm":0.631971,"y_norm":0.249675,"w_norm":0.037109,"h_norm":0.074219,"is_round":true},
+  {"ue_key":"Gamepad_FaceButton_Left","display_label":"Y","x_norm":0.590164,"y_norm":0.324495,"w_norm":0.037109,"h_norm":0.074219,"is_round":true},
+  {"ue_key":"Gamepad_FaceButton_Right","display_label":"A","x_norm":0.671918,"y_norm":0.328435,"w_norm":0.037109,"h_norm":0.074219,"is_round":true},
+  {"ue_key":"Gamepad_FaceButton_Bottom","display_label":"B","x_norm":0.630516,"y_norm":0.405402,"w_norm":0.037109,"h_norm":0.074219,"is_round":true}
+]

@@ -1,0 +1,16 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/lutt-protocol",
+    "crates/lutt-gvas",
+    "crates/lutt-transport",
+    "crates/lutt-ue5",
+    "crates/lutt-assets",
+    "crates/lutt-coop-dll",
+    "crates/lutt-installer",
+]
+
+[profile.release]
+lto = "thin"
+panic = "unwind"
+strip = "symbols"
