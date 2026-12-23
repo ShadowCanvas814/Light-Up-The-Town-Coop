@@ -309,11 +309,11 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lutt-assets"
-version = "1.0.0"
+version = "1.0.1"
 
 [[package]]
 name = "lutt-coop-dll"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "lutt-assets",
  "lutt-gvas",
@@ -327,15 +327,15 @@ dependencies = [
 
 [[package]]
 name = "lutt-gvas"
-version = "1.0.0"
+version = "1.0.1"
 
 [[package]]
 name = "lutt-installer"
-version = "1.0.0"
+version = "1.0.1"
 
 [[package]]
 name = "lutt-protocol"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "postcard",
  "serde",
@@ -344,7 +344,7 @@ dependencies = [
 
 [[package]]
 name = "lutt-transport"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "chacha20poly1305",
  "lutt-protocol",
@@ -362,7 +362,7 @@ dependencies = [
 
 [[package]]
 name = "lutt-ue5"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "minhook",
  "windows-sys 0.59.0",

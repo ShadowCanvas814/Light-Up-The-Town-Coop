@@ -1,6 +1,6 @@
 [package]
 name = "lutt-ue5"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 description = "UE 5.4.4 Shipping AOB scanner, ABI structs, reflection, and core hooks for Light Up The Town"
 

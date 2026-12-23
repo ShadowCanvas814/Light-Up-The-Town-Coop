@@ -460,6 +460,7 @@ pub enum CoopWidgetRole {
     MainCyclePrivacy,
     MainCycleSkipMode,
     MainCycleTransport,
+    MainLanPortInput,
     MainCreateLobby,
     MainCopyCode,
     MainInviteSteamFriend,
@@ -527,6 +528,7 @@ impl CoopWidgetRole {
                 | Self::MainCyclePrivacy
                 | Self::MainCycleSkipMode
                 | Self::MainCycleTransport
+                | Self::MainLanPortInput
                 | Self::MainCreateLobby
                 | Self::MainCopyCode
                 | Self::MainInviteSteamFriend
@@ -3861,6 +3863,7 @@ pub struct CoopRenderModel {
     pub public_lobbies: Vec<lutt_transport::LobbySummary>,
     pub lan_hosts: Vec<LanHostView>,
     pub join_input: String,
+    pub lan_port_input: String,
     pub status_banner: String,
     pub admin_peers: Vec<PeerId>,
     pub local_is_sandbox_authorized: bool,

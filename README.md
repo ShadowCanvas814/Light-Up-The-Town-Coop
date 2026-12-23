@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/media/header_christmas_lights.gif" alt="Light Up The Town Co-op and Controls Mod (v1.0.0)" width="100%">
+  <img src="docs/media/header_christmas_lights.gif" alt="Light Up The Town Co-op and Controls Mod (v1.0.1)" width="100%">
 </p>
 
 <p align="center">
@@ -26,7 +26,7 @@
 
 ## Cozy Holiday Decorating With Friends
 
-**LUTT-Coop (`v1.0.0`)** adds 2-8 player online and LAN co-op (default 4 players), a Host &amp; Moderator Sandbox menu, and a full in-game Controls Remapper to *Light Up The Town* (`v1.2.1`, Steam AppID `3419910`, BuildID `27616768`, compatible with `v1.2.0` BuildID `27239059`, Unreal Engine `5.4.4-35576357`).
+**LUTT-Coop (`v1.0.1`)** adds 2-8 player online and LAN co-op (default 4 players), a Host &amp; Moderator Sandbox menu, and a full in-game Controls Remapper to *Light Up The Town* (`v1.2.1`, Steam AppID `3419910`, BuildID `27616768`, compatible with `v1.2.0` BuildID `27239059`, Unreal Engine `5.4.4-35576357`).
 
 Drop in `winhttp.dll` (or run the small Windows installer), invite friends through Steam or over LAN, and start stringing lights around Bellflower together. You can watch friends throw light strands across roofs with synced cable physics, hang out in the same neighborhood or split up across all 21 town areas, change outfits and custom colors, switch the town's time of day between Day, Evening, Night, and Snowy, vote to skip cutscenes, and rebind all 134 game actions right inside the Options menu.
 
@@ -50,7 +50,7 @@ Drop in `winhttp.dll` (or run the small Windows installer), invite friends throu
 
 ## Quick Install
 
-Grab the latest files from the [**v1.0.0 Release**](https://github.com/the-pravus/Light-Up-The-Town-Coop/releases/tag/v1.0.0) page. Everyone playing together should be on the same release version (`v1.0.0`).
+Grab the latest files from the [**v1.0.1 Release**](https://github.com/the-pravus/Light-Up-The-Town-Coop/releases/tag/v1.0.1) page. `v1.0.1` is co-op compatible with `v1.0.0`.
 
 ### Option 1: Windows Installer (`LUTT-Coop-Setup.exe`)
 
@@ -84,11 +84,11 @@ LUTT-Coop-Setup.exe --uninstall --silent
 
 </details>
 
-### Option 2: Drag-and-Drop ZIP (`LUTT-Coop-v1.0.0.zip`)
+### Option 2: Drag-and-Drop ZIP (`LUTT-Coop-v1.0.1.zip`)
 
 1. Close **Light Up The Town**.
 2. Open your Steam install folder (usually `C:\Program Files (x86)\Steam\steamapps\common\Light Up The Town\`).
-3. Extract `LUTT-Coop-v1.0.0.zip` into that folder so `winhttp.dll` sits right next to `LightUpTheTown-Win64-Shipping.exe`:
+3. Extract `LUTT-Coop-v1.0.1.zip` into that folder so `winhttp.dll` sits right next to `LightUpTheTown-Win64-Shipping.exe`:
    ```text
    Light Up The Town\
      └── LightUpTheTown\
@@ -101,7 +101,7 @@ LUTT-Coop-Setup.exe --uninstall --silent
 
 ### Option 3: Steam Deck &amp; Linux (Proton)
 
-1. Extract `LUTT-Coop-v1.0.0.zip` into your **Light Up The Town** install directory using the same folder layout (`LightUpTheTown/Binaries/Win64/winhttp.dll`).
+1. Extract `LUTT-Coop-v1.0.1.zip` into your **Light Up The Town** install directory using the same folder layout (`LightUpTheTown/Binaries/Win64/winhttp.dll`).
 2. In Steam, open **Light Up The Town &rarr; Properties &rarr; General &rarr; Launch Options** and add:
    ```bash
    WINEDLLOVERRIDES="winhttp=n,b" %COMMAND%
@@ -332,17 +332,19 @@ All mod menus, controller diagrams, Pause tabs, Vote-to-Skip overlays, and namet
 - **How can I verify my download?**
   Check your files against `SHA256SUMS.txt` from the release page:
   ```powershell
-  Get-FileHash LUTT-Coop-Setup.exe, LUTT-Coop-v1.0.0.zip -Algorithm SHA256
+  Get-FileHash LUTT-Coop-Setup.exe, LUTT-Coop-v1.0.1.zip -Algorithm SHA256
   ```
 - **Why did Windows Defender or my antivirus flag `LUTT-Coop-Setup.exe` or `winhttp.dll`?**
   This is a common false positive for new open-source game mods. Neither file is signed with a paid Windows code-signing certificate, and the mod uses a `winhttp.dll` proxy that hooks into Unreal Engine in memory (the same method used by mods like UE4SS and ReShade). Antivirus heuristics often flag brand-new unsigned DLL proxies and self-extracting installers until they build up reputation.
-  - **Use the manual zip if the installer triggers SmartScreen:** `LUTT-Coop-v1.0.0.zip` only contains `winhttp.dll` and `README.txt`, with no `.exe` installer involved.
+  - **Use the manual zip if the installer triggers SmartScreen:** `LUTT-Coop-v1.0.1.zip` only contains `winhttp.dll` and `README.txt`, with no `.exe` installer involved.
   - **Check the public GitHub Actions builds:** Every push to `main` is compiled and tested automatically on GitHub's public Windows runners under the [**Actions**](https://github.com/the-pravus/Light-Up-The-Town-Coop/actions/workflows/build.yml) tab, with GitHub build provenance attestations attached to the build artifacts.
   - **Inspect or compile it yourself:** All source code is right here in this repository and builds locally with `cargo build --release` (see [Building from Source](#building-from-source)).
   - **Verify file hashes:** Compare your download against `SHA256SUMS.txt` on the release page.
 - **Do I need to forward ports?**
   - **Steam P2P:** No, Steam relays traffic automatically through Valve SDR.
   - **LAN / Direct-IP:** Allow **UDP `27777`** (gameplay) and **UDP `27778`** (local LAN discovery) in Windows Firewall when hosting over LAN or Direct-IP.
+- **Can I change the LAN port from `27777`?**
+  Yes. Open **Multiplayer &rarr; Host** and type any port from `1` to `65535` into the **`LAN PORT (UDP)`** box before clicking **Create Lobby** (it saves automatically to `%LOCALAPPDATA%\LightUpTheTown\Saved\CoopMod\config.toml`). You can also edit `lan_port` (and optionally `lan_beacon_port` for local LAN discovery, default `27778`) directly in `config.toml` and restart the game. Friends joining by Direct IP just enter `ip:port` in the join box, or pick the room from the LAN list.
 - **Will older mod loaders conflict?**
   If you had older mod loaders installed, check the legacy cleanup option in `LUTT-Coop-Setup.exe` (or run with `--disable-legacy`) to move those files into `<game_dir>\_disabled_mods\` without deleting them.
 - **Where are the logs if I run into a bug?**
@@ -396,8 +398,8 @@ powershell -ExecutionPolicy Bypass -File scripts/deploy_dev.ps1
 
 `scripts/package_release.ps1` outputs three files into `dist/`:
 - `dist/LUTT-Coop-Setup.exe`: offline GUI + CLI installer with `winhttp.dll` embedded
-- `dist/LUTT-Coop-v1.0.0.zip`: drag-and-drop archive (`LightUpTheTown/Binaries/Win64/winhttp.dll` + `README.txt`)
-- `dist/SHA256SUMS.txt`: lowercase SHA-256 checksums for `LUTT-Coop-v1.0.0.zip`, `LUTT-Coop-Setup.exe`, and `winhttp.dll`
+- `dist/LUTT-Coop-v1.0.1.zip`: drag-and-drop archive (`LightUpTheTown/Binaries/Win64/winhttp.dll` + `README.txt`)
+- `dist/SHA256SUMS.txt`: lowercase SHA-256 checksums for `LUTT-Coop-v1.0.1.zip`, `LUTT-Coop-Setup.exe`, and `winhttp.dll`
 
 <p align="center">
   <img src="docs/media/divider_lights.gif" alt="" width="100%">

@@ -341,7 +341,7 @@ fn human_status_uses_dynamic_v1_0_0_version_string() {
     .unwrap();
     let txt_pre = format_status_human(&st_pre);
     assert!(txt_pre.contains(&format!("LUTT-Coop-Setup v{MOD_VERSION}")), "{txt_pre}");
-    assert!(txt_pre.contains("v1.0.0"), "{txt_pre}");
+    assert!(txt_pre.contains("v1.0.1"), "{txt_pre}");
     assert!(!txt_pre.contains("0.1.0"), "stale 0.1.0 leaked: {txt_pre}");
 
     let req = InstallRequest {

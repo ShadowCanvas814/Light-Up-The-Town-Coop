@@ -59,7 +59,7 @@ fn compiled_exe_has_asinvoker_commoncontrols_manifest_and_version_cli() {
     let out = Command::new(BIN_PATH).arg("--version").output().unwrap();
     assert!(out.status.success());
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(stdout.contains("LUTT-Coop-Setup 1.0.0"), "stdout: {stdout}");
+    assert!(stdout.contains("LUTT-Coop-Setup 1.0.1"), "stdout: {stdout}");
     assert!(stdout.contains("sha256="), "stdout: {stdout}");
 
     let help = Command::new(BIN_PATH).arg("--help").output().unwrap();
@@ -238,7 +238,7 @@ fn cli_readonly_auto_discover_status_smoke() {
     assert!(out.status.success());
     let json = String::from_utf8_lossy(&out.stdout);
     assert!(json.starts_with('{') && json.trim_end().ends_with('}'), "{json}");
-    assert!(json.contains("\"installer_version\":\"1.0.0\""), "{json}");
+    assert!(json.contains("\"installer_version\":\"1.0.1\""), "{json}");
     // If real Steam install exists on this host, verify exact stock EXE SHA-256 match.
     let real_exe = Path::new(
         r"C:\Program Files (x86)\Steam\steamapps\common\Light Up The Town\LightUpTheTown\Binaries\Win64\LightUpTheTown-Win64-Shipping.exe",

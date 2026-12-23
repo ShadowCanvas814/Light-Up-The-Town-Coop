@@ -13,8 +13,8 @@ use crate::ui::registry::{
     color_amber, color_coral, color_mint, darken_linear, encode_rgba_to_png,
     format_cutscene_skip_mode, format_cutscene_skip_mode_str, format_lobby_privacy,
     format_map_display_name, generate_bean_avatar_png, is_within_garland_safe_bounds, ue_ui,
-    ButtonStyleCache, CoopRenderModel, CoopUiRegistry, CoopWidgetRole, MainMenuView,
-    COLOR_CARD_ELEVATED, COLOR_DIVIDER, COLOR_INPUT_BG, COLOR_LILAC, COLOR_PILL_ACTIVE_DARK,
+    ButtonStyleCache, CoopRenderModel, CoopUiRegistry, CoopWidgetRole, HostTransportChoice,
+    MainMenuView, COLOR_CARD_ELEVATED, COLOR_DIVIDER, COLOR_INPUT_BG, COLOR_LILAC, COLOR_PILL_ACTIVE_DARK,
     COLOR_PILL_INACTIVE, COLOR_ROW_EVEN, COLOR_ROW_ODD, COLOR_SKY_BLUE, COLOR_TEXT_CREAM,
     COLOR_TEXT_ESPRESSO, COLOR_TEXT_STARLIGHT, COLOR_TEXT_SUBTITLE, COLOR_TEXT_WARM_GOLD,
     COLOR_TWILIGHT_CARD, PATH_MAT_BORDER_TEXTBG, SAFE_LEFT, SAFE_TOP, SAFE_WIDTH, SFX_CLOSE,
@@ -29,6 +29,7 @@ pub struct MainMenuModalSnapshot {
     pub active_view: MainMenuView,
     pub mounted_via: &'static str,
     pub join_input: String,
+    pub lan_port_input: String,
     pub public_lobby_count: usize,
     pub lan_host_count: usize,
     pub slot_count: usize,
@@ -50,6 +51,7 @@ pub struct MainMenuUiState {
     pub inner_canvas: FWeakObjectPtr,
     pub body_canvas: FWeakObjectPtr,
     pub join_input_box: FWeakObjectPtr,
+    pub lan_port_input_box: FWeakObjectPtr,
     pub status_banner_label: FWeakObjectPtr,
     pub needs_rebuild: bool,
     injected_buttons: Vec<InjectedMainButton>,
@@ -67,6 +69,7 @@ impl Default for MainMenuUiState {
             inner_canvas: FWeakObjectPtr::INVALID,
             body_canvas: FWeakObjectPtr::INVALID,
             join_input_box: FWeakObjectPtr::INVALID,
+            lan_port_input_box: FWeakObjectPtr::INVALID,
             status_banner_label: FWeakObjectPtr::INVALID,
             needs_rebuild: false,
             injected_buttons: Vec::new(),
@@ -527,6 +530,7 @@ impl MainMenuUiState {
         };
         let _ = modal;
         self.join_input_box = FWeakObjectPtr::INVALID;
+        self.lan_port_input_box = FWeakObjectPtr::INVALID;
 
         build_main_menu_contents(
             g,
@@ -539,6 +543,7 @@ impl MainMenuUiState {
             textures,
             model,
             &mut self.join_input_box,
+            &mut self.lan_port_input_box,
             &mut self.status_banner_label,
         );
 
@@ -569,6 +574,7 @@ impl MainMenuUiState {
         self.inner_canvas = FWeakObjectPtr::INVALID;
         self.body_canvas = FWeakObjectPtr::INVALID;
         self.join_input_box = FWeakObjectPtr::INVALID;
+        self.lan_port_input_box = FWeakObjectPtr::INVALID;
         self.status_banner_label = FWeakObjectPtr::INVALID;
         self.modal_open = false;
         self.needs_rebuild = false;
@@ -581,6 +587,11 @@ impl MainMenuUiState {
         ue_ui::get_editable_text_box_text(g, box_w)
     }
 
+    pub unsafe fn read_live_lan_port_input(&self, g: &EngineGlobals) -> Option<String> {
+        let box_w = ue_ui::resolve_weak(g, self.lan_port_input_box)?;
+        ue_ui::get_editable_text_box_text(g, box_w)
+    }
+
     pub fn snapshot(&self, model: &CoopRenderModel) -> MainMenuModalSnapshot {
         MainMenuModalSnapshot {
             main_menu_detected: self.main_menu_detected,
@@ -589,6 +600,7 @@ impl MainMenuUiState {
             active_view: self.active_view,
             mounted_via: self.mounted_via,
             join_input: model.join_input.clone(),
+            lan_port_input: model.lan_port_input.clone(),
             public_lobby_count: model.public_lobbies.len(),
             lan_host_count: model.lan_hosts.len(),
             slot_count: model.slots.len(),
@@ -623,6 +635,7 @@ unsafe fn build_main_menu_contents(
     textures: &mut HashMap<String, FWeakObjectPtr>,
     model: &CoopRenderModel,
     join_input_box: &mut FWeakObjectPtr,
+    lan_port_input_box: &mut FWeakObjectPtr,
     status_banner_label: &mut FWeakObjectPtr,
 ) {
     // --- Header Bar (Y = 122..160, strictly inside Night-Sky garland-safe bounds) ---
@@ -723,7 +736,9 @@ unsafe fn build_main_menu_contents(
 
     match view {
         MainMenuView::Home => build_home_view(g, world, pc, wt, inner, registry, model),
-        MainMenuView::HostSetup => build_host_setup_view(g, world, pc, wt, inner, registry, model),
+        MainMenuView::HostSetup => {
+            build_host_setup_view(g, world, pc, wt, inner, registry, model, lan_port_input_box)
+        }
         MainMenuView::Lobby => build_lobby_view(g, world, pc, wt, inner, registry, textures, model),
         MainMenuView::JoinBrowse => {
             build_join_browse_view(g, world, pc, wt, inner, registry, model, join_input_box)
@@ -976,6 +991,7 @@ unsafe fn build_host_setup_view(
     inner: *mut UObject,
     registry: &mut CoopUiRegistry,
     model: &CoopRenderModel,
+    lan_port_input_box: &mut FWeakObjectPtr,
 ) {
     // Left Card: Co-op Save Slots (isolated SaveGames/Coop/coop_catalog.json)
     ue_ui::add_night_sky_card(
@@ -1242,6 +1258,76 @@ unsafe fn build_host_setup_view(
         ) {
             registry.register(vis.btn, role);
         }
+    }
+
+    // Row 4: LAN Port (UDP) input, kept above the create lobby button.
+    let port_y = 626.0;
+    ue_ui::add_night_sky_card(
+        g,
+        wt,
+        inner,
+        970.0,
+        port_y,
+        638.0,
+        82.0,
+        COLOR_CARD_ELEVATED,
+        false,
+    );
+    let _ = ue_ui::add_label(
+        g,
+        wt,
+        inner,
+        "LAN PORT (UDP)",
+        990.0,
+        640.0,
+        330.0,
+        26.0,
+        COLOR_TEXT_STARLIGHT,
+        13.5,
+        true,
+        text_justify::LEFT,
+    );
+    let (port_hint, port_hint_col) = if model.host_transport == HostTransportChoice::LanDirectIp {
+        ("Active host port (1-65535)", COLOR_TEXT_WARM_GOLD)
+    } else {
+        ("Used in LAN / Direct IP mode", COLOR_TEXT_SUBTITLE)
+    };
+    let _ = ue_ui::add_label(
+        g,
+        wt,
+        inner,
+        port_hint,
+        990.0,
+        668.0,
+        330.0,
+        20.0,
+        port_hint_col,
+        11.0,
+        false,
+        text_justify::LEFT,
+    );
+    if let Some(box_bg) = ue_ui::construct_widget_in_tree(g, wt, "/Script/UMG.Border") {
+        ue_ui::set_border_material(g, box_bg, PATH_MAT_BORDER_TEXTBG);
+        ue_ui::set_border_color(g, box_bg, COLOR_INPUT_BG);
+        ue_ui::set_widget_visibility(g, box_bg, slate_visibility::HIT_TEST_INVISIBLE);
+        let _ = ue_ui::add_child_to_canvas(g, inner, box_bg, 1334.0, 643.0, 254.0, 48.0);
+    }
+    if let Some(etb) = ue_ui::construct_widget_in_tree(g, wt, "/Script/UMG.EditableTextBox") {
+        ue_ui::style_editable_text_box(
+            g,
+            etb,
+            COLOR_INPUT_BG,
+            COLOR_TEXT_STARLIGHT,
+            "27777",
+        );
+        let _ = ue_ui::add_child_to_canvas(g, inner, etb, 1346.0, 649.0, 230.0, 36.0);
+        let _ = ue_ui::set_editable_text_box_foreground_color(g, etb, COLOR_TEXT_STARLIGHT);
+        if !model.lan_port_input.is_empty() {
+            let _ = ue_ui::set_editable_text_box_text(g, etb, &model.lan_port_input);
+        }
+        let w = ue_ui::make_weak(g, etb);
+        registry.register(w, CoopWidgetRole::MainLanPortInput);
+        *lan_port_input_box = w;
     }
 
     if let Some(vis) = ue_ui::add_night_sky_button(
@@ -2014,5 +2100,13 @@ mod tests {
         let expected_step4 = BTN_H * 1.15;
         assert!((v4.step_y - expected_step4).abs() < 1e-6);
         assert!((v4.logo_y.unwrap() - (LOGO_PRE_POS_Y - expected_step4 * 0.30)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn host_setup_lan_port_row_is_garland_safe_and_above_create_lobby() {
+        let (x, y, w, h) = (970.0, 626.0, 638.0, 82.0);
+        assert!(is_within_garland_safe_bounds(x, y, w, h));
+        assert!(y + h < 724.0, "LAN port row must stay strictly above create lobby button");
+        assert!(y > 530.0 + 82.0, "LAN port row must sit cleanly below transport mode row");
     }
 }

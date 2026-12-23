@@ -11,11 +11,11 @@ use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::fs;
-use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-use lutt_protocol::config::CoopConfig;
+use lutt_protocol::config::{CoopConfig, DEFAULT_LAN_PORT};
 use lutt_protocol::messages::{
     CheatAction, CutsceneSkipMode, LobbyPrivacy, NetMessage, PeerInfo, PeerLoadState,
     SessionConfig, TimeOfDayPreset, TravelMode,
@@ -329,6 +329,22 @@ pub fn load_or_create_coop_config(path: &Path) -> CoopConfig {
     cfg
 }
 
+pub fn parse_lan_port_input(raw: &str) -> Result<u16, String> {
+    let trimmed = raw.trim();
+    match trimmed.parse::<u16>() {
+        Ok(port) if port >= 1 => Ok(port),
+        _ => Err("enter a LAN port from 1 to 65535".to_string()),
+    }
+}
+
+pub fn parse_direct_lan_target(raw: &str, default_port: u16) -> Option<SocketAddr> {
+    let trimmed = raw.trim();
+    trimmed
+        .parse::<SocketAddr>()
+        .ok()
+        .or_else(|| trimmed.parse::<IpAddr>().ok().map(|ip| SocketAddr::new(ip, default_port)))
+}
+
 pub fn save_coop_config_atomic(path: &Path, cfg: &CoopConfig) -> Result<(), String> {
     let mut clean = cfg.clone();
     clean.sanitize();
@@ -492,6 +508,7 @@ struct CoopUiState {
     public_lobbies: Vec<LobbySummary>,
     preview_roster: Option<Vec<RosterPlayerView>>,
     join_input: String,
+    lan_port_input: String,
     status_banner: String,
     current_zone: String,
     photo_mode_active: bool,
@@ -558,6 +575,7 @@ impl Default for CoopUiState {
             public_lobbies: Vec::new(),
             preview_roster: None,
             join_input: String::new(),
+            lan_port_input: DEFAULT_LAN_PORT.to_string(),
             status_banner: "ready for 2-8 player co-op — solo saves stay 100% isolated".to_string(),
             current_zone: "TutHome".to_string(),
             photo_mode_active: false,
@@ -1031,6 +1049,7 @@ impl CoopUiState {
             public_lobbies: self.public_lobbies.clone(),
             lan_hosts,
             join_input: self.join_input.clone(),
+            lan_port_input: self.lan_port_input.clone(),
             status_banner: self.status_banner.clone(),
             admin_peers: self.admin_peers.iter().copied().collect(),
             local_is_sandbox_authorized,
@@ -2557,7 +2576,37 @@ impl CoopUiState {
 }
 
 impl CoopUiState {
+    fn sync_live_lan_port_input(&mut self, g: Option<&EngineGlobals>) -> Result<u16, String> {
+        if let Some(g) = g {
+            if let Some(live) = unsafe { self.main_menu.read_live_lan_port_input(g) } {
+                self.lan_port_input = live.trim().to_string();
+            }
+        }
+        let port = parse_lan_port_input(&self.lan_port_input)?;
+        self.lan_port_input = port.to_string();
+        if self.config.lan_port != port {
+            self.config.lan_port = port;
+            self.persist_config();
+        }
+        Ok(port)
+    }
+
     fn handle_widget_click(&mut self, role: CoopWidgetRole, g: Option<&EngineGlobals>) {
+        if matches!(
+            role,
+            CoopWidgetRole::MainTab(_)
+                | CoopWidgetRole::MainClose
+                | CoopWidgetRole::MainSelectSlot(_)
+                | CoopWidgetRole::MainCreateSlot
+                | CoopWidgetRole::MainCloneSoloSlot
+                | CoopWidgetRole::MainDeleteSlot(_)
+                | CoopWidgetRole::MainCycleMaxPlayers
+                | CoopWidgetRole::MainCyclePrivacy
+                | CoopWidgetRole::MainCycleSkipMode
+                | CoopWidgetRole::MainCycleTransport
+        ) {
+            let _ = self.sync_live_lan_port_input(g);
+        }
         if crate::ui::pause_config::is_guest_readonly_setting(
             self.transport.is_in_session(),
             self.transport.is_host(),
@@ -2709,8 +2758,23 @@ impl CoopUiState {
                 self.status_banner = format!("host transport set to {}", self.host_transport.label());
                 self.mark_modals_dirty();
             }
+            CoopWidgetRole::MainLanPortInput => {
+                Self::play_sfx(g, SFX_CLICK);
+                match self.sync_live_lan_port_input(g) {
+                    Ok(port) => {
+                        self.status_banner = format!("LAN port set to {port} (saved to config.toml)");
+                        self.toasts.push(format!("LAN port set to {port}"), ToastKind::Success);
+                    }
+                    Err(msg) => {
+                        self.status_banner = msg.clone();
+                        self.toasts.push(msg, ToastKind::Warning);
+                    }
+                }
+                self.mark_modals_dirty();
+            }
             CoopWidgetRole::MainCreateLobby => {
                 Self::play_sfx(g, SFX_CLICK);
+                let lan_port_res = self.sync_live_lan_port_input(g);
                 let slot_id = match self.ensure_slot_selected_or_create() {
                     Ok(id) => id,
                     Err(e) => {
@@ -2736,9 +2800,18 @@ impl CoopUiState {
                         }
                     }
                 } else {
+                    let lan_port = match lan_port_res {
+                        Ok(p) => p,
+                        Err(msg) => {
+                            self.status_banner = msg.clone();
+                            self.toasts.push(msg, ToastKind::Warning);
+                            self.mark_modals_dirty();
+                            return;
+                        }
+                    };
                     let bind = SocketAddr::V4(SocketAddrV4::new(
                         Ipv4Addr::UNSPECIFIED,
-                        self.config.lan_port,
+                        lan_port,
                     ));
                     let host_name = self.resolved_local_display_name();
                     let cfg = LanHostConfig {
@@ -2892,7 +2965,7 @@ impl CoopUiState {
                     }
                 }
                 let target = self.join_input.trim().to_string();
-                if let Ok(addr) = target.parse::<SocketAddr>() {
+                if let Some(addr) = parse_direct_lan_target(&target, self.config.lan_port) {
                     let local_name = self.resolved_local_display_name();
                     let cfg = LanClientConfig::new(
                         addr,
@@ -3441,6 +3514,7 @@ pub fn init(globals: &'static EngineGlobals, coop_mod_dir: &Path) -> Result<(), 
     if let Ok(mut st) = state_lock().lock() {
         st.config_path = Some(cfg_path.clone());
         st.config = cfg.clone();
+        st.lan_port_input = cfg.lan_port.to_string();
         st.selected_slot_id = cfg.active_coop_slot.clone();
         let _ = st.cutscene_vote.set_mode(cfg.cutscene_skip_mode);
         if st.transport.is_force_lan() {
@@ -4112,6 +4186,13 @@ pub fn on_process_event(obj: *mut c_void, func: *mut c_void, parms: *mut c_void)
             }
             return false;
         }
+        if is_commit && matches!(role, CoopWidgetRole::MainLanPortInput) {
+            if st.pending_confirm.is_none() {
+                st.pending_cmds
+                    .push_back(PendingCoopCmd::WidgetClicked(CoopWidgetRole::MainLanPortInput));
+            }
+            return false;
+        }
         if is_click {
             if st.pending_confirm.is_some() && !is_role_allowed_during_confirm(&role) {
                 return false;
@@ -4308,6 +4389,24 @@ pub fn rpc_set_join_input(text: &str) -> Result<String, String> {
     {
         let mut st = state_lock().lock().map_err(|_| "coop UI mutex poisoned")?;
         st.join_input = text.trim().to_string();
+        st.pending_cmds.push_back(PendingCoopCmd::RefreshModals);
+    }
+    wait_for_coop_ui_barrier(gen);
+    Ok(snapshot_coop_status_json())
+}
+
+pub fn rpc_set_lan_port_input(text: &str) -> Result<String, String> {
+    let gen = COOP_CMD_GEN.fetch_add(1, Ordering::AcqRel) + 1;
+    {
+        let mut st = state_lock().lock().map_err(|_| "coop UI mutex poisoned")?;
+        st.lan_port_input = text.trim().to_string();
+        if let Ok(port) = parse_lan_port_input(&st.lan_port_input) {
+            st.lan_port_input = port.to_string();
+            if st.config.lan_port != port {
+                st.config.lan_port = port;
+                st.persist_config();
+            }
+        }
         st.pending_cmds.push_back(PendingCoopCmd::RefreshModals);
     }
     wait_for_coop_ui_barrier(gen);
@@ -5331,7 +5430,7 @@ mod tests {
             format_travel_mode,
         };
 
-        assert_eq!(crate::boot::MOD_VERSION, "1.0.0");
+        assert_eq!(crate::boot::MOD_VERSION, "1.0.1");
         assert_eq!(format_lobby_privacy(LobbyPrivacy::FriendsOnly), "Friends Only");
         assert_eq!(format_lobby_privacy(LobbyPrivacy::Private), "Private");
         assert_eq!(format_lobby_privacy(LobbyPrivacy::Public), "Public");
@@ -6307,5 +6406,65 @@ mod tests {
         assert_eq!(st.pending_guest_world_entry, None);
         assert_eq!(st.guest_bootstrap_files_count, 0);
         assert!(!st.guest_world_entry_triggered);
+    }
+
+    #[test]
+    fn lan_port_input_validation_persistence_host_bind_and_bare_ip_join() {
+        assert_eq!(parse_lan_port_input("1"), Ok(1));
+        assert_eq!(parse_lan_port_input(" 27777 "), Ok(27777));
+        assert_eq!(parse_lan_port_input("28000"), Ok(28000));
+        assert_eq!(parse_lan_port_input("65535"), Ok(65535));
+        for bad in ["0", "65536", "-1", "", "abc"] {
+            assert!(parse_lan_port_input(bad).is_err(), "expected err for {bad:?}");
+        }
+
+        assert_eq!(
+            parse_direct_lan_target("127.0.0.1", 28777),
+            Some("127.0.0.1:28777".parse().unwrap())
+        );
+        assert_eq!(
+            parse_direct_lan_target("127.0.0.1:29000", 28777),
+            Some("127.0.0.1:29000".parse().unwrap())
+        );
+        assert_eq!(parse_direct_lan_target("936QKJ", 28777), None);
+
+        let dir = std::env::temp_dir().join(format!(
+            "lutt_lan_port_test_{}_{}",
+            std::process::id(),
+            sync::catalog::now_unix_ms()
+        ));
+        let cfg_path = coop_config_path(&dir);
+
+        let free_port = {
+            let sock = std::net::UdpSocket::bind("0.0.0.0:0").expect("bind free port");
+            sock.local_addr().unwrap().port()
+        };
+        let port_str = free_port.to_string();
+
+        let mut st = CoopUiState::default();
+        st.test_isolated_sync = true;
+        st.test_save_dir = Some(dir.clone());
+        st.config_path = Some(cfg_path.clone());
+        st.host_transport = HostTransportChoice::LanDirectIp;
+        st.transport.set_force_lan(true);
+
+        // Invalid ports must block hosting without leaving a live LAN session.
+        for bad in ["99999", "0"] {
+            st.lan_port_input = bad.to_string();
+            st.handle_widget_click(CoopWidgetRole::MainCreateLobby, None);
+            assert!(st.active_lan_endpoint.is_none(), "invalid port {bad} must not bind");
+            assert!(st.status_banner.contains("1 to 65535"), "unexpected banner: {}", st.status_banner);
+        }
+
+        // Valid custom port persists to config.toml and binds that exact port.
+        st.lan_port_input = port_str.clone();
+        st.handle_widget_click(CoopWidgetRole::MainCreateLobby, None);
+        let ep = st.active_lan_endpoint.clone().expect("LAN host endpoint");
+        assert!(ep.ends_with(&format!(":{free_port}")), "expected port {free_port} in {ep}");
+        let loaded = load_or_create_coop_config(&cfg_path);
+        assert_eq!(loaded.lan_port, free_port);
+
+        st.leave_session_internal(None);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

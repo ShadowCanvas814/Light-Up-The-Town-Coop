@@ -493,6 +493,15 @@ pub fn dispatch_json_rpc_line(raw: &str, status: &StatusView) -> String {
                 Err(e) => json_rpc_error(&id_json, -32000, &e),
             }
         }
+        "coop_set_lan_port_input" => {
+            let Some(text) = extract_json_string_field(params, "text") else {
+                return json_rpc_error(&id_json, -32602, "Missing string param 'text'");
+            };
+            match ui::rpc_set_lan_port_input(&text) {
+                Ok(body) => json_rpc_ok(&id_json, &body),
+                Err(e) => json_rpc_error(&id_json, -32000, &e),
+            }
+        }
         "set_coop_config" => {
             let v: serde_json::Value = serde_json::from_str(params).unwrap_or_default();
             let mut patch = ui::CoopConfigPatch::default();
