@@ -334,8 +334,12 @@ All mod menus, controller diagrams, Pause tabs, Vote-to-Skip overlays, and namet
   ```powershell
   Get-FileHash LUTT-Coop-Setup.exe, LUTT-Coop-v1.0.0.zip -Algorithm SHA256
   ```
-- **Windows SmartScreen or antivirus flagged `LUTT-Coop-Setup.exe` or `winhttp.dll`?**
-  Because this is an unsigned indie open-source mod, Windows SmartScreen may pop up on first run. You can verify the checksums against `SHA256SUMS.txt` or inspect the Rust source here and compile both binaries yourself.
+- **Why did Windows Defender or my antivirus flag `LUTT-Coop-Setup.exe` or `winhttp.dll`?**
+  This is a common false positive for new open-source game mods. Neither file is signed with a paid Windows code-signing certificate, and the mod uses a `winhttp.dll` proxy that hooks into Unreal Engine in memory (the same method used by mods like UE4SS and ReShade). Antivirus heuristics often flag brand-new unsigned DLL proxies and self-extracting installers until they build up reputation.
+  - **Use the manual zip if the installer triggers SmartScreen:** `LUTT-Coop-v1.0.0.zip` only contains `winhttp.dll` and `README.txt`, with no `.exe` installer involved.
+  - **Check the public GitHub Actions builds:** Every push to `main` is compiled and tested automatically on GitHub's public Windows runners under the [**Actions**](https://github.com/the-pravus/Light-Up-The-Town-Coop/actions/workflows/build.yml) tab, with GitHub build provenance attestations attached to the build artifacts.
+  - **Inspect or compile it yourself:** All source code is right here in this repository and builds locally with `cargo build --release` (see [Building from Source](#building-from-source)).
+  - **Verify file hashes:** Compare your download against `SHA256SUMS.txt` on the release page.
 - **Do I need to forward ports?**
   - **Steam P2P:** No, Steam relays traffic automatically through Valve SDR.
   - **LAN / Direct-IP:** Allow **UDP `27777`** (gameplay) and **UDP `27778`** (local LAN discovery) in Windows Firewall when hosting over LAN or Direct-IP.

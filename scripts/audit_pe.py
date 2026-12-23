@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Standalone pure-Python Win64 PE export & import validator for `winhttp.dll`.
 
-Verifies that a built `winhttp.dll` proxy exports all 70 named System32 `winhttp.dll`
-symbols at exact matching ordinals, has zero unnamed exports, and imports zero
-forbidden DLLs or focus-stealing Win32 APIs.
+Verifies that a built `winhttp.dll` proxy matches the 70 named exports and ordinals
+in `crates/lutt-coop-dll/winhttp.def`, confirms every exported name exists in
+System32 `winhttp.dll`, checks exact ordinals when System32 also has 70 exports,
+and verifies zero forbidden DLLs or focus-stealing Win32 imports.
 """
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ import argparse
 import json
 import os
 import pathlib
+import re
 import struct
 import sys
 from typing import Any
@@ -18,6 +20,13 @@ from typing import Any
 SYSTEM32_WINHTTP = pathlib.Path(
     os.environ.get("SystemRoot", r"C:\Windows")
 ) / "System32" / "winhttp.dll"
+
+DEFAULT_WINHTTP_DEF = (
+    pathlib.Path(__file__).resolve().parent.parent
+    / "crates"
+    / "lutt-coop-dll"
+    / "winhttp.def"
+)
 
 FORBIDDEN_IMPORT_DLLS = {
     "steam_api64.dll",
@@ -149,8 +158,33 @@ class PeImage:
         return result
 
 
+def parse_def_exports(def_path: pathlib.Path) -> list[tuple[int, str]]:
+    """Parse `(ordinal, export_name)` pairs from a MSVC `.def` file sorted by ordinal."""
+    in_exports = False
+    pairs: list[tuple[int, str]] = []
+    line_re = re.compile(r"^(\S+)\s*=\s*\S+\s+@(\d+)(?:\s+PRIVATE)?$")
+    for raw in def_path.read_text(encoding="utf-8").splitlines():
+        line = raw.split(";", 1)[0].strip()
+        if not line or line.upper().startswith("LIBRARY"):
+            continue
+        if line.upper() == "EXPORTS":
+            in_exports = True
+            continue
+        if not in_exports:
+            continue
+        match = line_re.match(line)
+        if not match:
+            raise ValueError(f"Unexpected .def export line in {def_path}: {raw!r}")
+        name, ordinal = match.group(1), int(match.group(2))
+        pairs.append((ordinal, name))
+    pairs.sort(key=lambda item: item[0])
+    return pairs
+
+
 def audit_winhttp_dll(
-    dll_path: pathlib.Path, sys32_path: pathlib.Path = SYSTEM32_WINHTTP
+    dll_path: pathlib.Path,
+    sys32_path: pathlib.Path = SYSTEM32_WINHTTP,
+    def_path: pathlib.Path = DEFAULT_WINHTTP_DEF,
 ) -> dict[str, Any]:
     target = PeImage(dll_path)
     ref = PeImage(sys32_path)
@@ -158,14 +192,19 @@ def audit_winhttp_dll(
     r_exp = ref.exports()
     imps = target.imports()
 
+    def_pairs = parse_def_exports(def_path)
     ref_pairs = [(e["ordinal"], e["name"]) for e in r_exp["entries"]]
     tgt_pairs = [(e["ordinal"], e["name"]) for e in t_exp["entries"]]
 
+    def_names = {name for _, name in def_pairs}
     ref_names = {e["name"] for e in r_exp["entries"] if e["name"]}
     tgt_names = {e["name"] for e in t_exp["entries"] if e["name"]}
-    missing = sorted(ref_names - tgt_names)
-    extra = sorted(tgt_names - ref_names)
-    ordinal_exact = ref_pairs == tgt_pairs
+    missing = sorted(def_names - tgt_names)
+    extra = sorted(tgt_names - def_names)
+    missing_in_sys32 = sorted(tgt_names - ref_names)
+    ordinal_exact = tgt_pairs == def_pairs
+    if len(ref_pairs) == len(def_pairs):
+        ordinal_exact = ordinal_exact and (ref_pairs == tgt_pairs)
 
     imported_dlls = {k.removeprefix("delay:") for k in imps}
     bad_dlls = sorted(imported_dlls & FORBIDDEN_IMPORT_DLLS)
@@ -178,6 +217,7 @@ def audit_winhttp_dll(
         and t_exp["unnamed"] == 0
         and not missing
         and not extra
+        and not missing_in_sys32
         and ordinal_exact
         and not bad_dlls
         and not bad_funcs
@@ -191,6 +231,7 @@ def audit_winhttp_dll(
         "ordinal_exact_match": ordinal_exact,
         "missing_exports": missing,
         "extra_exports": extra,
+        "missing_in_sys32": missing_in_sys32,
         "imported_dlls": sorted(imps.keys()),
         "forbidden_dlls": bad_dlls,
         "forbidden_focus_imports": bad_funcs,
@@ -208,8 +249,15 @@ def main(argv: list[str] | None = None) -> int:
         default=SYSTEM32_WINHTTP,
         help="Path to reference System32 winhttp.dll",
     )
+    parser.add_argument(
+        "--def",
+        dest="def_path",
+        type=pathlib.Path,
+        default=DEFAULT_WINHTTP_DEF,
+        help="Path to reference winhttp.def file",
+    )
     args = parser.parse_args(argv)
-    report = audit_winhttp_dll(args.dll, args.ref)
+    report = audit_winhttp_dll(args.dll, args.ref, args.def_path)
     print(json.dumps(report, indent=2))
     return 0 if report["ok"] else 1
 

@@ -1,0 +1,67 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  windows-build:
+    name: Windows x64 Build & Test
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run tests
+        shell: pwsh
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: cargo test --workspace --release --all-targets
+
+      - name: Build and package release
+        shell: pwsh
+        run: .\scripts\package_release.ps1
+
+      - name: Print SHA-256 checksums
+        shell: pwsh
+        run: Get-Content dist\SHA256SUMS.txt
+
+      - name: Attest build provenance
+        if: github.event_name != 'pull_request'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/LUTT-Coop-Setup.exe
+            dist/LUTT-Coop-v*.zip
+            target/release/winhttp.dll
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: lutt-coop-windows-build
+          retention-days: 90
+          path: |
+            dist/LUTT-Coop-Setup.exe
+            dist/LUTT-Coop-v*.zip
+            dist/SHA256SUMS.txt
+            target/release/winhttp.dll
