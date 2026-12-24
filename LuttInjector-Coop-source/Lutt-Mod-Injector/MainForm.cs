@@ -9,8 +9,6 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Drawing;
-using System.Windows.Forms.Integration;
-using WpfMediaElement = System.Windows.Controls.MediaElement;
 
 namespace LuttInjector;
 
@@ -56,6 +54,7 @@ class MainForm : Form
     readonly CozyButton copyBtn    = new() { Text = "copy log",              Fill = Cozy.Tan,      Tilt = 1.0f,  FontSize = 21f };
     readonly LogoIcon logoIcon = new() { Url = "https://github.com/BadSignal-Software" };
     readonly CozyButton githubBtn = new() { Text = "GitHub", Fill = Cozy.Tan, Tilt = 0f, FontSize = 15f };
+    readonly CozyButton coopGithubBtn = new() { Text = "Coop", Fill = Cozy.Tan, Tilt = 0f, FontSize = 15f };
 
     const string TitleText = "L\u0131ght Up The Town"; // dotless \u0131: the candle flame is the dot of the "i"
 
@@ -89,7 +88,7 @@ class MainForm : Form
 
         canvas.Controls.Add(pathBox);
         canvas.Controls.Add(logBox);
-        foreach (var w in new Widget[] { list, browseBtn, installBtn, uninstallBtn, ue4ssBtn, addBtn, launchBtn, copyBtn, logoIcon, githubBtn, settingsBtn })
+        foreach (var w in new Widget[] { list, browseBtn, installBtn, uninstallBtn, ue4ssBtn, addBtn, launchBtn, copyBtn, logoIcon, githubBtn, coopGithubBtn, settingsBtn })
             canvas.Widgets.Add(w);
         Controls.Add(canvas);
 
@@ -114,6 +113,8 @@ class MainForm : Form
             Process.Start(new ProcessStartInfo($"steam://rungameid/{cfg.steamAppId}") { UseShellExecute = true });
         githubBtn.Click += () =>
             Process.Start(new ProcessStartInfo("https://github.com/BadSignal-Software/Lutt-Mod-Injector") { UseShellExecute = true });
+        coopGithubBtn.Click += () =>
+            Process.Start(new ProcessStartInfo("https://github.com/the-pravus/Light-Up-The-Town-Coop") { UseShellExecute = true });
         copyBtn.Click += async () =>
         {
             if (logBox.TextLength == 0) return;
@@ -128,8 +129,6 @@ class MainForm : Form
         if (found != null) { pathBox.Text = found; Log("Found game: " + found); }
         else Log("Could not auto-detect the game. Use Browse… to pick the Win64 folder.");
         Log("Tip: run the game once after installing the loader so UE4SS generates its folders.");
-
-        StartIntro();   // overlays the clip on top of the (already-built) menu, then removes itself
 
         // update check removed: it would replace this build with the stock injector   // silent background check; only interrupts the user if one is found
     }
@@ -188,75 +187,6 @@ class MainForm : Form
         Win.StyleTitleBar(Handle);
     }
 
-    // ── intro clip: plays inline in this same window, then reveals the menu already built underneath ──
-    ElementHost? introHost;
-    WpfMediaElement? introMedia;
-    System.Windows.Forms.Timer? introFailSafe;
-    string? introTempFile;
-    bool introEnded;
-
-    void StartIntro()
-    {
-        try
-        {
-            using var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("intro.mp4");
-            if (s == null) return;                      // nothing embedded - show the menu immediately
-            introTempFile = Path.Combine(Path.GetTempPath(), "LuttInjector_intro.mp4");
-            using (var fs = File.Create(introTempFile)) s.CopyTo(fs);
-        }
-        catch { return; }
-
-        introMedia = new WpfMediaElement
-        {
-            LoadedBehavior = System.Windows.Controls.MediaState.Manual,
-            UnloadedBehavior = System.Windows.Controls.MediaState.Manual,
-            Stretch = System.Windows.Media.Stretch.Uniform,
-            Focusable = true,
-        };
-        introMedia.MediaEnded += (_, _) => EndIntro();
-        introMedia.MediaFailed += (_, e) => { Log("Intro clip failed to play: " + (e.ErrorException?.Message ?? "unknown error")); EndIntro(); };
-        introMedia.MouseDown += (_, _) => EndIntro();    // click to skip
-        introMedia.KeyDown += (_, _) => EndIntro();      // any key to skip
-
-        introHost = new ElementHost { Dock = DockStyle.Fill, BackColor = Color.Black, Child = introMedia };
-        Controls.Add(introHost);
-        introHost.BringToFront();
-
-        introFailSafe = new System.Windows.Forms.Timer { Interval = 20_000 }; // never hang on a bad clip
-        introFailSafe.Tick += (_, _) => EndIntro();
-
-        // Don't call Play() yet: the ElementHost has no window handle until this Form is actually shown,
-        // and starting playback before that exists is silently ignored. Defer it to Load.
-        Load += PlayIntroOnLoad;
-    }
-
-    void PlayIntroOnLoad(object? sender, EventArgs e)
-    {
-        Load -= PlayIntroOnLoad;
-        if (introMedia == null || introTempFile == null) return;
-        try
-        {
-            introMedia.Source = new Uri(introTempFile);
-            introMedia.Play();
-            introFailSafe?.Start();
-            BeginInvoke(() => introMedia?.Focus());      // so a key-press skip works once it's realized
-        }
-        catch (Exception ex) { Log("Intro clip failed to start: " + ex.Message); EndIntro(); }
-    }
-
-    void EndIntro()
-    {
-        if (introEnded) return;
-        introEnded = true;
-        if (InvokeRequired) { BeginInvoke(EndIntro); return; }
-
-        introFailSafe?.Stop(); introFailSafe?.Dispose(); introFailSafe = null;
-        if (introMedia != null) { try { introMedia.Stop(); introMedia.Close(); } catch { } introMedia = null; }
-        if (introHost != null) { Controls.Remove(introHost); introHost.Dispose(); introHost = null; }
-        if (introTempFile != null) { try { File.Delete(introTempFile); } catch { } introTempFile = null; }
-
-    }
-
     void SwitchToRust(string rustExe)
     {
         var exeDir=AppContext.BaseDirectory;
@@ -270,12 +200,6 @@ class MainForm : Form
             Log("Could not launch the Rust version: " + ex.Message);
             CozyDialog.Info(this, "Could not launch the Rust version:\n\n" + ex.Message, "Launch failed");
         }
-    }
-
-    protected override void OnFormClosed(FormClosedEventArgs e)
-    {
-        EndIntro();   // clean up the temp file / WPF content if the window is closed mid-clip
-        base.OnFormClosed(e);
     }
 
     // ── layout ──
@@ -335,11 +259,12 @@ class MainForm : Form
         int logTop = (int)logLabelY + 32;
         logCard = new Rectangle(lx, logTop, lw, Math.Max(80, bodyBottom - logTop));
 
-        // Bottom-right footer, left to right: logo, settings, GitHub.
+        // Bottom-right footer, left to right: logo, settings, Coop GitHub, GitHub.
         const int badgeH = 34, iconW = 34, btnW = 92, gapX = 10, settingsW = 108;
         int footerY = H - 16 - badgeH;
         githubBtn.Bounds = new Rectangle(W - M - btnW, footerY, btnW, badgeH);
-        settingsBtn.Bounds = new Rectangle(githubBtn.Bounds.Left - gapX - settingsW, footerY, settingsW, badgeH);
+        coopGithubBtn.Bounds = new Rectangle(githubBtn.Bounds.Left - gapX - btnW, footerY, btnW, badgeH);
+        settingsBtn.Bounds = new Rectangle(coopGithubBtn.Bounds.Left - gapX - settingsW, footerY, settingsW, badgeH);
         logoIcon.Bounds = new Rectangle(settingsBtn.Bounds.Left - gapX - iconW, footerY, iconW, badgeH);
 
         // native controls (device pixels)
@@ -429,12 +354,15 @@ class MainForm : Form
         for (int i = 0; i < cfg.mods.Count; i++)
         {
             var m = cfg.mods[i];
+            bool coopMissing = m.repo == "bundled/coop" && !Installer.CoopBundled;
             list.Items.Add(new ModList.Item
             {
                 Name = m.name,
-                Note = m.note ?? "",
+                Note = coopMissing
+                    ? (string.IsNullOrEmpty(m.note) ? "Not included in this build." : m.note + " — not included in this build.")
+                    : m.note ?? "",
                 Repo = m.repo,
-                Checked = i < old.Count ? old[i] : m.repo != "bundled/legacy"
+                Checked = i < old.Count ? old[i] : m.repo != "bundled/legacy" && !coopMissing
             });
         }
         if (list.SelectedIndex >= list.Items.Count) list.SelectedIndex = -1;

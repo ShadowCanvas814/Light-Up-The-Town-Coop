@@ -3,14 +3,13 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
-    <UseWPF>true</UseWPF>  <!-- hosts a WPF MediaElement inside the WinForms intro screen -->
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>LuttInjector</AssemblyName>
     <RootNamespace>LuttInjector</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/app-icon.ico</ApplicationIcon>
-    <Version>5.0.0</Version>
+    <Version>1.1.0</Version>
 
     <!-- Standalone: one exe, no .NET install needed, no extra files -->
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -23,29 +22,15 @@
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
-  <!-- UseWPF (for the intro clip's MediaElement) and UseWindowsForms both auto-add "global using"s for
-       their namespaces. Several short names exist in both (Application, MessageBox, Clipboard, Point, Size,
-       Color, ...), which the whole rest of this WinForms app already uses unqualified. Drop WPF's implicit
-       usings so those keep resolving to System.Windows.Forms / System.Drawing as before; IntroForm.cs
-       references its WPF types with full namespaces instead of relying on these. -->
-  <ItemGroup>
-    <Using Remove="System.Windows" />
-    <Using Remove="System.Windows.Controls" />
-    <Using Remove="System.Windows.Data" />
-    <Using Remove="System.Windows.Documents" />
-    <Using Remove="System.Windows.Input" />
-    <Using Remove="System.Windows.Media" />
-    <Using Remove="System.Windows.Media.Imaging" />
-    <Using Remove="System.Windows.Navigation" />
-    <Using Remove="System.Windows.Shapes" />
-  </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="mods.json" LogicalName="mods.json" />
-    <EmbeddedResource Include="coop.exe" LogicalName="coop.exe" />
+    <!-- Optional: the-pravus's co-op installer isn't part of this repo (see BUILD-COOP.md). Drop a
+         coop.exe next to this .csproj to bundle it; without it, this build compiles fine and the
+         Multiplayer Mod entry is simply disabled at runtime. -->
+    <EmbeddedResource Include="coop.exe" LogicalName="coop.exe" Condition="Exists('coop.exe')" />
     <EmbeddedResource Include="Assets/button-font.ttf" LogicalName="button-font.ttf" />
     <EmbeddedResource Include="Assets/title-font.ttf" LogicalName="title-font.ttf" />
     <EmbeddedResource Include="Assets/badsignal-logo.png" LogicalName="badsignal-logo.png" />
     <EmbeddedResource Include="Assets/app-icon.ico" LogicalName="app-icon.ico" />
-    <EmbeddedResource Include="Assets/intro.mp4" LogicalName="intro.mp4" />
   </ItemGroup>
 </Project>

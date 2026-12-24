@@ -44,7 +44,7 @@ static class Program
             Application.SetHighDpiMode(HighDpiMode.SystemAware);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new MainForm());   // plays the intro clip inline, then reveals the mod menu
+            Application.Run(new MainForm());
         }
         catch (Exception ex) { Report(ex); }
     }
@@ -226,12 +226,21 @@ class Installer
     public bool DisableLegacy;
     public Task RemoveCoopAsync() => CoopAsync(false);
 
+    // True only when this build was compiled with a coop.exe sitting next to the .csproj (see
+    // BUILD-COOP.md). Checked by the UI to grey out / uncheck the Multiplayer Mod entry, and here
+    // again so a build without it fails with a clear message instead of a null-ref.
+    public static bool CoopBundled =>
+        typeof(Installer).Assembly.GetManifestResourceNames().Contains("coop.exe");
+
     // Runs the bundled LUTT-Coop installer, which does its own backups and checks.
     async Task CoopAsync(bool install, bool force = false)
     {
+        using var res = typeof(Installer).Assembly.GetManifestResourceStream("coop.exe");
+        if (res == null)
+            throw new Exception("This build doesn't include the co-op installer (coop.exe wasn't bundled when it was compiled).");
+
         var exe = Path.Combine(Path.GetTempPath(), "LuttCoop_" + Guid.NewGuid().ToString("N") + ".exe");
-        using (var src = typeof(Installer).Assembly.GetManifestResourceStream("coop.exe")!)
-        using (var dst = File.Create(exe)) src.CopyTo(dst);
+        using (var dst = File.Create(exe)) res.CopyTo(dst);
         try
         {
             var psi = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
