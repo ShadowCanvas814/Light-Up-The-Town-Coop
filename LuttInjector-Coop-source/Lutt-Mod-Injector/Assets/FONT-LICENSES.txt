@@ -1,0 +1,11 @@
+Assets/button-font.ttf is "Fredoka" (SemiBold, 600), via the @fontsource/fredoka
+npm package. Copyright 2016 The Fredoka Project Authors
+(https://github.com/hafontia/Fredoka-One). Licensed under the SIL Open Font
+License, Version 1.1 (https://scripts.sil.org/OFL) — free to bundle and
+redistribute with the app.
+
+Assets/title-font.ttf is "Baloo 2" (ExtraBold, 800), via the
+@fontsource/baloo-2 npm package. Copyright 2019 The Baloo 2 Project Authors
+(https://github.com/EkType/Baloo2). Licensed under the SIL Open Font License,
+Version 1.1 (https://scripts.sil.org/OFL) — free to bundle and redistribute
+with the app.

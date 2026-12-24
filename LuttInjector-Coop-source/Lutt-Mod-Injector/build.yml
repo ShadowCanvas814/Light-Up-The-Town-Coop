@@ -1,0 +1,47 @@
+name: Build exe
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # needed to create the GitHub Release on a tag push
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      # Tag pushes (v4.1.0) bake that version into the exe (AssemblyVersion/FileVersion), so the
+      # in-app updater's "is this newer than what I have" check lines up with the release tag.
+      - name: Determine version
+        id: ver
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "version=${GITHUB_REF#refs/tags/v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=0.0.0" >> "$GITHUB_OUTPUT"
+          fi
+
+      - run: dotnet publish LuttInjector.csproj -c Release -o dist -p:Version=${{ steps.ver.outputs.version }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LuttInjector
+          path: dist/LuttInjector.exe
+
+      # Only runs on a tag push (e.g. `git tag v4.1.0 && git push origin v4.1.0`), and is what the
+      # app's Releases page -- and its auto-update check -- actually reads from.
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/LuttInjector.exe
+          generate_release_notes: true

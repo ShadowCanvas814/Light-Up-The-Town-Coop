@@ -1,0 +1,17 @@
+{
+  "gameFolderName": "Light Up The Town",
+  "steamAppId": "3419910",
+  "branch": "main",
+  "mods": [
+    {
+      "name": "Multiplayer Mod (LUTT-Coop)",
+      "repo": "bundled/coop",
+      "note": "Co-op mod by the-pravus. Bundled, no download needed."
+    },
+    {
+      "name": "Disable legacy UE4SS files",
+      "repo": "bundled/legacy",
+      "note": "Moves old loader files aside during install."
+    }
+  ]
+}
